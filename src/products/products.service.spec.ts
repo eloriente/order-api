@@ -3,6 +3,7 @@ import { getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { CreateProductDto } from './dto/create-product.dto';
+import { FindProductsQueryDto } from './dto/find-products-query.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { ProductsService } from './products.service';
 import { Product } from './schemas/product.schema';
@@ -13,12 +14,31 @@ const execResult = <T>(value: T) => ({
   exec: jest.fn().mockResolvedValue(value),
 });
 
+// Simula model.find(filter).sort().skip().limit().exec():
+// cada método devuelve la misma cadena y solo exec resuelve el resultado.
+const findChain = <T>(value: T[]) => {
+  const chain = {
+    sort: jest.fn(),
+    skip: jest.fn(),
+    limit: jest.fn(),
+    exec: jest.fn().mockResolvedValue(value),
+  };
+  chain.sort.mockReturnValue(chain);
+  chain.skip.mockReturnValue(chain);
+  chain.limit.mockReturnValue(chain);
+  return chain;
+};
+
+const buildQuery = (values: Partial<FindProductsQueryDto> = {}) =>
+  Object.assign(new FindProductsQueryDto(), values);
+
 describe('ProductsService', () => {
   let service: ProductsService;
 
   // Modelo falso: solo los métodos que usa el service, sin tocar Mongo.
   const productModel = {
     find: jest.fn(),
+    countDocuments: jest.fn(),
     findById: jest.fn(),
     create: jest.fn(),
     findByIdAndUpdate: jest.fn(),
@@ -49,17 +69,80 @@ describe('ProductsService', () => {
   });
 
   describe('showProducts', () => {
-    it('returns all products', async () => {
-      productModel.find.mockReturnValue(execResult([product]));
+    // Por defecto: una página con un producto y total 1
+    const mockList = (data: unknown[] = [product], total = data.length) => {
+      const chain = findChain(data);
+      productModel.find.mockReturnValue(chain);
+      productModel.countDocuments.mockReturnValue(execResult(total));
+      return chain;
+    };
 
-      await expect(service.showProducts()).resolves.toEqual([product]);
-      expect(productModel.find).toHaveBeenCalledWith();
+    it('returns a paginated response with defaults (page 1, limit 20)', async () => {
+      const chain = mockList();
+
+      await expect(service.showProducts(buildQuery())).resolves.toEqual({
+        data: [product],
+        total: 1,
+        page: 1,
+        limit: 20,
+        totalPages: 1,
+      });
+      expect(productModel.find).toHaveBeenCalledWith({});
+      expect(chain.skip).toHaveBeenCalledWith(0);
+      expect(chain.limit).toHaveBeenCalledWith(20);
     });
 
-    it('returns an empty list when there are no products', async () => {
-      productModel.find.mockReturnValue(execResult([]));
+    it('skips (page - 1) * limit and computes totalPages from the total', async () => {
+      const chain = mockList([product], 41);
 
-      await expect(service.showProducts()).resolves.toEqual([]);
+      const result = await service.showProducts(
+        buildQuery({ page: 3, limit: 20 }),
+      );
+
+      expect(chain.skip).toHaveBeenCalledWith(40);
+      expect(chain.limit).toHaveBeenCalledWith(20);
+      expect(result).toMatchObject({ total: 41, page: 3, totalPages: 3 });
+    });
+
+    it('sorts newest first with _id as tiebreaker', async () => {
+      const chain = mockList();
+
+      await service.showProducts(buildQuery());
+
+      expect(chain.sort).toHaveBeenCalledWith({ createdAt: -1, _id: -1 });
+    });
+
+    it('returns an empty page when there are no products', async () => {
+      mockList([], 0);
+
+      await expect(service.showProducts(buildQuery())).resolves.toMatchObject({
+        data: [],
+        total: 0,
+        totalPages: 0,
+      });
+    });
+
+    it('filters by name with a case-insensitive escaped regex', async () => {
+      mockList();
+
+      await service.showProducts(buildQuery({ name: 'C++ (pro)' }));
+
+      const filter = { name: { $regex: 'C\\+\\+ \\(pro\\)', $options: 'i' } };
+      expect(productModel.find).toHaveBeenCalledWith(filter);
+      expect(productModel.countDocuments).toHaveBeenCalledWith(filter);
+    });
+
+    it.each([
+      ['only minPrice', { minPrice: 1000 }, { $gte: 1000 }],
+      ['only maxPrice', { maxPrice: 5000 }, { $lte: 5000 }],
+      ['both', { minPrice: 1000, maxPrice: 5000 }, { $gte: 1000, $lte: 5000 }],
+      ['minPrice = 0', { minPrice: 0 }, { $gte: 0 }],
+    ])('filters by price range (%s)', async (_label, values, price) => {
+      mockList();
+
+      await service.showProducts(buildQuery(values));
+
+      expect(productModel.find).toHaveBeenCalledWith({ price });
     });
   });
 

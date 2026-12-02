@@ -3,7 +3,10 @@ import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { InjectModel } from '@nestjs/mongoose';
 import { Product, ProductDocument } from './schemas/product.schema';
-import { Model, Types } from 'mongoose';
+import { Model, QueryFilter, Types } from 'mongoose';
+import { Paginated } from '../common/interfaces/paginated.interface';
+import { FindProductsQueryDto } from './dto/find-products-query.dto';
+import { escapeRegex } from '../common/utils/escape-regex';
 
 @Injectable()
 export class ProductsService {
@@ -11,8 +14,33 @@ export class ProductsService {
     @InjectModel(Product.name) private readonly productModel: Model<Product>,
   ) {}
 
-  async showProducts(): Promise<ProductDocument[]> {
-    return this.productModel.find().exec();
+  async showProducts(
+    query: FindProductsQueryDto,
+  ): Promise<Paginated<ProductDocument>> {
+    const { page, limit, name, minPrice, maxPrice } = query;
+
+    const filter: QueryFilter<Product> = {};
+    if (name) {
+      filter.name = { $regex: escapeRegex(name), $options: 'i' };
+    }
+    if (minPrice !== undefined || maxPrice !== undefined) {
+      const price: { $gte?: number; $lte?: number } = {};
+      if (minPrice !== undefined) price.$gte = minPrice;
+      if (maxPrice !== undefined) price.$lte = maxPrice;
+      filter.price = price;
+    }
+
+    const [data, total] = await Promise.all([
+      this.productModel
+        .find(filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .exec(),
+      this.productModel.countDocuments(filter).exec(),
+    ]);
+
+    return { data, total, page, limit, totalPages: Math.ceil(total / limit) };
   }
 
   async showProductById(id: Types.ObjectId): Promise<ProductDocument> {

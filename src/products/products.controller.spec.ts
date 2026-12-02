@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
+import { FindProductsQueryDto } from './dto/find-products-query.dto';
 import { ProductsController } from './products.controller';
 import { ProductsService } from './products.service';
 
@@ -29,10 +30,19 @@ describe('ProductsController', () => {
     controller = module.get<ProductsController>(ProductsController);
   });
 
-  it('showProducts delegates to the service', async () => {
-    productsService.showProducts.mockResolvedValue([product]);
+  it('showProducts passes the query to the service', async () => {
+    const query = new FindProductsQueryDto();
+    const page = {
+      data: [product],
+      total: 1,
+      page: 1,
+      limit: 20,
+      totalPages: 1,
+    };
+    productsService.showProducts.mockResolvedValue(page);
 
-    await expect(controller.showProducts()).resolves.toEqual([product]);
+    await expect(controller.showProducts(query)).resolves.toEqual(page);
+    expect(productsService.showProducts).toHaveBeenCalledWith(query);
   });
 
   it('showProduct passes the id to the service', async () => {

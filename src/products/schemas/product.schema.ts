@@ -22,3 +22,5 @@ export class Product {
 
 export type ProductDocument = HydratedDocument<Product>;
 export const ProductSchema = SchemaFactory.createForClass(Product);
+
+ProductSchema.index({ createdAt: -1, _id: -1 });

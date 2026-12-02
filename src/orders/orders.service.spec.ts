@@ -3,6 +3,7 @@ import { getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { CreateOrderDto } from './dto/create-order.dto';
+import { FindOrdersQueryDto } from './dto/find-orders-query.dto';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
 import { OrdersService } from './orders.service';
 import { Order, OrderStatus } from './schemas/order.schema';
@@ -10,6 +11,23 @@ import { Order, OrderStatus } from './schemas/order.schema';
 const execResult = <T>(value: T) => ({
   exec: jest.fn().mockResolvedValue(value),
 });
+
+// Simula model.find(filter).sort().skip().limit().exec()
+const findChain = <T>(value: T[]) => {
+  const chain = {
+    sort: jest.fn(),
+    skip: jest.fn(),
+    limit: jest.fn(),
+    exec: jest.fn().mockResolvedValue(value),
+  };
+  chain.sort.mockReturnValue(chain);
+  chain.skip.mockReturnValue(chain);
+  chain.limit.mockReturnValue(chain);
+  return chain;
+};
+
+const buildQuery = (values: Partial<FindOrdersQueryDto> = {}) =>
+  Object.assign(new FindOrdersQueryDto(), values);
 
 // Simula model.findById(id).populate(...).exec()
 const populateResult = <T>(value: T) => ({
@@ -21,6 +39,7 @@ describe('OrdersService', () => {
 
   const orderModel = {
     find: jest.fn(),
+    countDocuments: jest.fn(),
     findById: jest.fn(),
     create: jest.fn(),
     findByIdAndUpdate: jest.fn(),
@@ -45,10 +64,80 @@ describe('OrdersService', () => {
   });
 
   describe('findAll', () => {
-    it('returns all orders', async () => {
-      orderModel.find.mockReturnValue(execResult([order]));
+    const mockList = (data: unknown[] = [order], total = data.length) => {
+      const chain = findChain(data);
+      orderModel.find.mockReturnValue(chain);
+      orderModel.countDocuments.mockReturnValue(execResult(total));
+      return chain;
+    };
 
-      await expect(service.findAll()).resolves.toEqual([order]);
+    it('returns a paginated response with defaults (page 1, limit 20)', async () => {
+      const chain = mockList();
+
+      await expect(service.findAll(buildQuery())).resolves.toEqual({
+        data: [order],
+        total: 1,
+        page: 1,
+        limit: 20,
+        totalPages: 1,
+      });
+      expect(orderModel.find).toHaveBeenCalledWith({});
+      expect(chain.skip).toHaveBeenCalledWith(0);
+      expect(chain.limit).toHaveBeenCalledWith(20);
+    });
+
+    it('skips (page - 1) * limit and computes totalPages from the total', async () => {
+      const chain = mockList([order], 25);
+
+      const result = await service.findAll(buildQuery({ page: 2, limit: 10 }));
+
+      expect(chain.skip).toHaveBeenCalledWith(10);
+      expect(chain.limit).toHaveBeenCalledWith(10);
+      expect(result).toMatchObject({ total: 25, page: 2, totalPages: 3 });
+    });
+
+    it('sorts newest first with _id as tiebreaker', async () => {
+      const chain = mockList();
+
+      await service.findAll(buildQuery());
+
+      expect(chain.sort).toHaveBeenCalledWith({ createdAt: -1, _id: -1 });
+    });
+
+    it('filters by status', async () => {
+      mockList();
+
+      await service.findAll(buildQuery({ status: OrderStatus.PAID }));
+
+      const filter = { status: OrderStatus.PAID };
+      expect(orderModel.find).toHaveBeenCalledWith(filter);
+      expect(orderModel.countDocuments).toHaveBeenCalledWith(filter);
+    });
+
+    const from = new Date('2026-12-01');
+    const to = new Date('2027-01-01');
+
+    it.each([
+      ['only from', { from }, { $gte: from }],
+      ['only to (exclusive)', { to }, { $lt: to }],
+      ['both', { from, to }, { $gte: from, $lt: to }],
+    ])('filters by createdAt range (%s)', async (_label, values, createdAt) => {
+      mockList();
+
+      await service.findAll(buildQuery(values));
+
+      expect(orderModel.find).toHaveBeenCalledWith({ createdAt });
+    });
+
+    it('combines status and date filters', async () => {
+      mockList();
+
+      await service.findAll(buildQuery({ status: OrderStatus.SHIPPED, from }));
+
+      expect(orderModel.find).toHaveBeenCalledWith({
+        status: OrderStatus.SHIPPED,
+        createdAt: { $gte: from },
+      });
     });
   });
 

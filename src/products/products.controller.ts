@@ -6,10 +6,12 @@ import {
   Patch,
   Delete,
   Param,
+  Query,
 } from '@nestjs/common';
 import { ProductsService } from './products.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
+import { FindProductsQueryDto } from './dto/find-products-query.dto';
 import { ParseObjectIdPipe } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
 
@@ -18,8 +20,8 @@ export class ProductsController {
   constructor(private readonly productsService: ProductsService) {}
 
   @Get()
-  showProducts() {
-    return this.productsService.showProducts();
+  showProducts(@Query() query: FindProductsQueryDto) {
+    return this.productsService.showProducts(query);
   }
 
   @Get(':id')

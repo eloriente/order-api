@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { CreateOrderDto } from './dto/create-order.dto';
+import { FindOrdersQueryDto } from './dto/find-orders-query.dto';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
 import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
@@ -31,10 +32,13 @@ describe('OrdersController', () => {
     controller = module.get<OrdersController>(OrdersController);
   });
 
-  it('findAll delegates to the service', async () => {
-    ordersService.findAll.mockResolvedValue([order]);
+  it('findAll passes the query to the service', async () => {
+    const query = new FindOrdersQueryDto();
+    const page = { data: [order], total: 1, page: 1, limit: 20, totalPages: 1 };
+    ordersService.findAll.mockResolvedValue(page);
 
-    await expect(controller.findAll()).resolves.toEqual([order]);
+    await expect(controller.findAll(query)).resolves.toEqual(page);
+    expect(ordersService.findAll).toHaveBeenCalledWith(query);
   });
 
   it('findOne passes the id to the service', async () => {

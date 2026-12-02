@@ -16,7 +16,7 @@ export class ProductsService {
   }
 
   async showProductById(id: Types.ObjectId): Promise<ProductDocument> {
-    const product = await this.productModel.findById(id);
+    const product = await this.productModel.findById(id).exec();
     if (!product) {
       throw new NotFoundException(`Product ${id.toHexString()} not found`);
     } else {

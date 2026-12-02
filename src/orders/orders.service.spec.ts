@@ -1,12 +1,17 @@
-import { NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { FindOrdersQueryDto } from './dto/find-orders-query.dto';
-import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
 import { OrdersService } from './orders.service';
 import { Order, OrderStatus } from './schemas/order.schema';
+import { ProductsService } from '../products/products.service';
 
 const execResult = <T>(value: T) => ({
   exec: jest.fn().mockResolvedValue(value),
@@ -42,13 +47,24 @@ describe('OrdersService', () => {
     countDocuments: jest.fn(),
     findById: jest.fn(),
     create: jest.fn(),
-    findByIdAndUpdate: jest.fn(),
     findByIdAndDelete: jest.fn(),
   };
 
+  // OrdersService usa ProductsService para productos y stock
+  const productsService = {
+    findByIds: jest.fn(),
+    decrementStock: jest.fn(),
+    incrementStock: jest.fn(),
+  };
+
   const id = new Types.ObjectId();
-  // TODO (tú): completar con items, total y status cuando tengas el schema
-  const order = { _id: id };
+  const productId = new Types.ObjectId();
+  const order = {
+    _id: id,
+    items: [{ product: productId, quantity: 2, unitPrice: 4999 }],
+    total: 9998,
+    status: OrderStatus.PENDING,
+  };
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -57,6 +73,7 @@ describe('OrdersService', () => {
       providers: [
         OrdersService,
         { provide: getModelToken(Order.name), useValue: orderModel },
+        { provide: ProductsService, useValue: productsService },
       ],
     }).compile();
 
@@ -166,36 +183,225 @@ describe('OrdersService', () => {
   });
 
   describe('create', () => {
-    it('creates the order with the DTO data', async () => {
-      const dto: CreateOrderDto = {
-        items: [{ product: new Types.ObjectId().toHexString(), quantity: 2 }],
-      };
-      orderModel.create.mockResolvedValue(order);
+    const dto: CreateOrderDto = {
+      items: [{ product: productId.toHexString(), quantity: 2 }],
+    };
 
-      await expect(service.create(dto)).resolves.toEqual(order);
-      expect(orderModel.create).toHaveBeenCalledWith(dto);
+    it('loads all the products of the order in a single query', async () => {
+      productsService.findByIds.mockResolvedValue([]);
+
+      await service.create(dto).catch(() => undefined);
+
+      expect(productsService.findByIds).toHaveBeenCalledTimes(1);
+      expect(productsService.findByIds).toHaveBeenCalledWith([
+        productId.toHexString(),
+      ]);
+    });
+
+    // Dos productos de catálogo con precio y stock
+    const keyboard = { _id: productId, price: 4999, stock: 10 };
+    const mouseId = new Types.ObjectId();
+    const mouse = { _id: mouseId, price: 1500, stock: 10 };
+    const twoItems: CreateOrderDto = {
+      items: [
+        { product: productId.toHexString(), quantity: 2 },
+        { product: mouseId.toHexString(), quantity: 3 },
+      ],
+    };
+
+    // Camino feliz por defecto: productos existen, hay stock y se guarda
+    const happyPath = () => {
+      productsService.findByIds.mockResolvedValue([keyboard, mouse]);
+      productsService.decrementStock.mockResolvedValue(true);
+      productsService.incrementStock.mockResolvedValue(undefined);
+      orderModel.create.mockImplementation((data: object) =>
+        Promise.resolve({ _id: id, status: OrderStatus.PENDING, ...data }),
+      );
+    };
+
+    it('throws BadRequestException listing the products that do not exist', async () => {
+      productsService.findByIds.mockResolvedValue([keyboard]);
+
+      const error = await service.create(twoItems).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as Error).message).toContain(mouseId.toHexString());
+      expect(productsService.decrementStock).not.toHaveBeenCalled();
+      expect(orderModel.create).not.toHaveBeenCalled();
+    });
+
+    it('accepts product ids in upper case', async () => {
+      happyPath();
+
+      await service.create({
+        items: [
+          { product: productId.toHexString().toUpperCase(), quantity: 1 },
+        ],
+      });
+
+      expect(productsService.findByIds).toHaveBeenCalledWith([
+        productId.toHexString(),
+      ]);
+    });
+
+    it('copies unitPrice from the product in the database', async () => {
+      happyPath();
+
+      const created = await service.create(twoItems);
+
+      expect(created.items).toEqual([
+        { product: productId, quantity: 2, unitPrice: 4999 },
+        { product: mouseId, quantity: 3, unitPrice: 1500 },
+      ]);
+    });
+
+    it('computes total as sum of unitPrice * quantity', async () => {
+      happyPath();
+
+      const created = await service.create(twoItems);
+
+      expect(created.total).toBe(2 * 4999 + 3 * 1500); // 14498
+    });
+
+    it('reserves stock for every item', async () => {
+      happyPath();
+
+      await service.create(twoItems);
+
+      expect(productsService.decrementStock).toHaveBeenCalledTimes(2);
+      expect(productsService.decrementStock).toHaveBeenCalledWith(productId, 2);
+      expect(productsService.decrementStock).toHaveBeenCalledWith(mouseId, 3);
+      expect(productsService.incrementStock).not.toHaveBeenCalled();
+    });
+
+    it('releases already reserved stock and throws ConflictException when an item has no stock', async () => {
+      happyPath();
+      // El teclado se reserva bien; el ratón no tiene stock
+      productsService.decrementStock
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(false);
+
+      await expect(service.create(twoItems)).rejects.toThrow(ConflictException);
+
+      // Solo se devuelve lo que se llegó a reservar
+      expect(productsService.incrementStock).toHaveBeenCalledTimes(1);
+      expect(productsService.incrementStock).toHaveBeenCalledWith(productId, 2);
+      expect(orderModel.create).not.toHaveBeenCalled();
+    });
+
+    it('releases all reserved stock if saving the order fails', async () => {
+      happyPath();
+      const dbError = new Error('db down');
+      orderModel.create.mockRejectedValue(dbError);
+
+      await expect(service.create(twoItems)).rejects.toBe(dbError);
+
+      expect(productsService.incrementStock).toHaveBeenCalledWith(productId, 2);
+      expect(productsService.incrementStock).toHaveBeenCalledWith(mouseId, 3);
+    });
+
+    it('still throws the original error if releasing stock fails', async () => {
+      happyPath();
+      const logError = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      productsService.decrementStock
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(false);
+      productsService.incrementStock.mockRejectedValue(new Error('db down'));
+
+      await expect(service.create(twoItems)).rejects.toThrow(ConflictException);
+      expect(logError).toHaveBeenCalled(); // queda registrado para revisarlo
+      logError.mockRestore();
     });
   });
 
   describe('updateStatus', () => {
-    const dto: UpdateOrderStatusDto = { status: OrderStatus.PAID };
+    // Documento falso: updateStatus lo modifica y llama a save()
+    const orderDoc = (status: OrderStatus) => {
+      const doc = { ...order, status, save: jest.fn() };
+      doc.save.mockResolvedValue(doc);
+      return doc;
+    };
 
-    it('returns the updated order', async () => {
-      orderModel.findByIdAndUpdate.mockReturnValue(execResult(order));
+    it('changes the status and saves the order', async () => {
+      const doc = orderDoc(OrderStatus.PENDING);
+      orderModel.findById.mockReturnValue(execResult(doc));
 
-      await expect(service.updateStatus(id, dto)).resolves.toEqual(order);
-      expect(orderModel.findByIdAndUpdate).toHaveBeenCalledWith(id, dto, {
-        new: true,
-        runValidators: true,
+      const result = await service.updateStatus(id, {
+        status: OrderStatus.PAID,
       });
+
+      expect(result.status).toBe(OrderStatus.PAID);
+      expect(doc.save).toHaveBeenCalled();
     });
 
     it('throws NotFoundException when it does not exist', async () => {
-      orderModel.findByIdAndUpdate.mockReturnValue(execResult(null));
+      orderModel.findById.mockReturnValue(execResult(null));
 
-      await expect(service.updateStatus(id, dto)).rejects.toThrow(
-        NotFoundException,
+      await expect(
+        service.updateStatus(id, { status: OrderStatus.PAID }),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('throws ConflictException on a forbidden transition (SHIPPED -> PENDING)', async () => {
+      orderModel.findById.mockReturnValue(
+        execResult(orderDoc(OrderStatus.SHIPPED)),
       );
+
+      await expect(
+        service.updateStatus(id, { status: OrderStatus.PENDING }),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('does not save nor touch stock when the transition is forbidden', async () => {
+      const doc = orderDoc(OrderStatus.CANCELLED);
+      orderModel.findById.mockReturnValue(execResult(doc));
+
+      await service
+        .updateStatus(id, { status: OrderStatus.CANCELLED })
+        .catch(() => undefined);
+
+      expect(doc.save).not.toHaveBeenCalled();
+      expect(productsService.incrementStock).not.toHaveBeenCalled();
+    });
+
+    it('returns the stock of every item, by product id, when the order is cancelled', async () => {
+      const otherProduct = new Types.ObjectId();
+      const doc = {
+        ...orderDoc(OrderStatus.PAID),
+        items: [
+          { product: productId, quantity: 2, unitPrice: 4999 },
+          { product: otherProduct, quantity: 1, unitPrice: 1000 },
+        ],
+      };
+      doc.save.mockResolvedValue(doc);
+      orderModel.findById.mockReturnValue(execResult(doc));
+      productsService.incrementStock.mockResolvedValue(undefined);
+
+      await service.updateStatus(id, { status: OrderStatus.CANCELLED });
+
+      expect(productsService.incrementStock).toHaveBeenCalledTimes(2);
+      expect(productsService.incrementStock).toHaveBeenCalledWith(productId, 2);
+      expect(productsService.incrementStock).toHaveBeenCalledWith(
+        otherProduct,
+        1,
+      );
+      // Nunca con el id del pedido
+      expect(productsService.incrementStock).not.toHaveBeenCalledWith(
+        id,
+        expect.anything(),
+      );
+    });
+
+    it('does not touch the stock for other transitions', async () => {
+      orderModel.findById.mockReturnValue(
+        execResult(orderDoc(OrderStatus.PENDING)),
+      );
+
+      await service.updateStatus(id, { status: OrderStatus.PAID });
+
+      expect(productsService.incrementStock).not.toHaveBeenCalled();
     });
   });
 

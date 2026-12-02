@@ -52,6 +52,37 @@ export class ProductsService {
     }
   }
 
+  // ---- Usados por OrdersService (el stock es responsabilidad de products) ----
+
+  async findByIds(ids: string[]): Promise<ProductDocument[]> {
+    return this.productModel.find({ _id: { $in: ids } }).exec();
+  }
+
+  /** Descuenta `quantity` solo si hay stock suficiente. false si no lo había. */
+  async decrementStock(
+    id: Types.ObjectId | string,
+    quantity: number,
+  ): Promise<boolean> {
+    const result = await this.productModel
+      .updateOne(
+        { _id: id, stock: { $gte: quantity } },
+        { $inc: { stock: -quantity } },
+      )
+      .exec();
+
+    return result.modifiedCount === 1;
+  }
+
+  /** Devuelve stock: compensación si falla un pedido y cancelaciones. */
+  async incrementStock(
+    id: Types.ObjectId | string,
+    quantity: number,
+  ): Promise<void> {
+    await this.productModel
+      .updateOne({ _id: id }, { $inc: { stock: quantity } })
+      .exec();
+  }
+
   async create(dto: CreateProductDto): Promise<ProductDocument> {
     return this.productModel.create(dto);
   }

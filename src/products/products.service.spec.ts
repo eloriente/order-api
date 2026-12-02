@@ -43,6 +43,7 @@ describe('ProductsService', () => {
     create: jest.fn(),
     findByIdAndUpdate: jest.fn(),
     findByIdAndDelete: jest.fn(),
+    updateOne: jest.fn(),
   };
 
   const id = new Types.ObjectId();
@@ -228,6 +229,61 @@ describe('ProductsService', () => {
       productModel.findByIdAndDelete.mockReturnValue(execResult(null));
 
       await expect(service.remove(id)).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('findByIds', () => {
+    it('loads all the given products with a single $in query', async () => {
+      productModel.find.mockReturnValue(execResult([product]));
+
+      await expect(service.findByIds([id.toHexString()])).resolves.toEqual([
+        product,
+      ]);
+      expect(productModel.find).toHaveBeenCalledWith({
+        _id: { $in: [id.toHexString()] },
+      });
+    });
+  });
+
+  describe('decrementStock', () => {
+    it('uses a single conditional update: { _id, stock: { $gte: qty } } + $inc -qty', async () => {
+      productModel.updateOne.mockReturnValue(execResult({ modifiedCount: 1 }));
+
+      await service.decrementStock(id, 3);
+
+      expect(productModel.updateOne).toHaveBeenCalledTimes(1);
+      expect(productModel.updateOne).toHaveBeenCalledWith(
+        { _id: id, stock: { $gte: 3 } },
+        { $inc: { stock: -3 } },
+      );
+    });
+
+    it('returns true when the product was modified', async () => {
+      productModel.updateOne.mockReturnValue(execResult({ modifiedCount: 1 }));
+
+      await expect(service.decrementStock(id, 3)).resolves.toBe(true);
+    });
+
+    it('returns false when there was not enough stock (modifiedCount 0)', async () => {
+      productModel.updateOne.mockReturnValue(execResult({ modifiedCount: 0 }));
+
+      await expect(service.decrementStock(id, 3)).resolves.toBe(false);
+    });
+  });
+
+  describe('incrementStock', () => {
+    it('increments the stock with $inc and no stock condition', async () => {
+      productModel.updateOne.mockReturnValue(
+        execResult({ matchedCount: 1, modifiedCount: 1 }),
+      );
+
+      await expect(service.incrementStock(id, 3)).resolves.toBeUndefined();
+
+      // Solo _id: devolver stock no puede depender del stock actual
+      expect(productModel.updateOne).toHaveBeenCalledWith(
+        { _id: id },
+        { $inc: { stock: 3 } },
+      );
     });
   });
 });

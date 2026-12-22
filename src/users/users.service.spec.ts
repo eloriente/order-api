@@ -1,6 +1,6 @@
 import { getModelToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
-import { verifyPassword } from './password/password';
+import { verifyPassword } from '../auth/password/password';
 import { User } from './schemas/user.schema';
 import { UsersService } from './users.service';
 
@@ -8,6 +8,8 @@ describe('UsersService', () => {
   const userModel = {
     create: jest.fn<Promise<unknown>, [Record<string, string>]>(),
   };
+  const select = jest.fn();
+  const findOne = jest.fn(() => ({ select }));
   const dto = { name: 'Ada', email: 'ada@example.com', password: 'secret-123' };
   let service: UsersService;
 
@@ -17,7 +19,10 @@ describe('UsersService', () => {
     const module = await Test.createTestingModule({
       providers: [
         UsersService,
-        { provide: getModelToken(User.name), useValue: userModel },
+        {
+          provide: getModelToken(User.name),
+          useValue: { ...userModel, findOne },
+        },
       ],
     }).compile();
 
@@ -62,5 +67,14 @@ describe('UsersService', () => {
     userModel.create.mockRejectedValue(error);
 
     await expect(service.create(dto)).rejects.toBe(error);
+  });
+
+  it('asks for the hidden password hash when searching by email', async () => {
+    select.mockResolvedValue(null);
+
+    await service.findByEmail(dto.email);
+
+    expect(findOne).toHaveBeenCalledWith({ email: dto.email });
+    expect(select).toHaveBeenCalledWith('+passwordHash');
   });
 });

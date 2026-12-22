@@ -5,7 +5,7 @@ export enum Role {
   ADMIN = 'admin',
 }
 
-// Lo que AuthGuard deja en request.user. Con JWT sería el payload verificado.
+// Lo que AuthGuard deja en request.user, sacado del JWT verificado
 export interface AuthUser {
   id: string;
   role: Role;

@@ -16,6 +16,6 @@
     ]
   },
   "transformIgnorePatterns": [
-    "/node_modules/(?!(@nestjs/mongoose|@nestjs/config)/)"
+    "/node_modules/(?!(@nestjs/mongoose|@nestjs/config|@nestjs/jwt)/)"
   ]
 }

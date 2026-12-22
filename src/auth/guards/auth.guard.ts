@@ -5,20 +5,18 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { UsersService } from '../users.service';
+import { JwtService } from '@nestjs/jwt';
+import { RequestWithUser, Role } from '../auth-user.interface';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
-import { RequestWithUser } from '../auth-user.interface';
-
-export const API_KEY_HEADER = 'x-api-key';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
-    private readonly usersService: UsersService,
+    private readonly jwt: JwtService,
   ) {}
 
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
       context.getClass(),
@@ -26,14 +24,19 @@ export class AuthGuard implements CanActivate {
     if (isPublic) return true;
 
     const request = context.switchToHttp().getRequest<RequestWithUser>();
-    const apiKey = request.headers[API_KEY_HEADER];
-    const user =
-      typeof apiKey === 'string'
-        ? this.usersService.findByApiKey(apiKey)
-        : undefined;
-    if (!user) throw new UnauthorizedException();
+    const [type, token] = request.headers.authorization?.split(' ') ?? [];
+    if (type !== 'Bearer' || !token) throw new UnauthorizedException();
 
-    request.user = user;
+    try {
+      // Comprueba firma, caducidad y algoritmo (ver AuthModule)
+      const { sub, role } = await this.jwt.verifyAsync<{
+        sub: string;
+        role: Role;
+      }>(token);
+      request.user = { id: sub, role };
+    } catch {
+      throw new UnauthorizedException();
+    }
     return true;
   }
 }

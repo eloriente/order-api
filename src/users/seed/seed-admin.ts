@@ -3,7 +3,7 @@ import { validate } from 'class-validator';
 import { Model } from 'mongoose';
 import { Role } from '../../auth/auth-user.interface';
 import { CreateUserDto } from '../dto/create-user.dto';
-import { hashPassword } from '../password/password';
+import { hashPassword } from '../../auth/password/password';
 import { User, USER_STATUS } from '../schemas/user.schema';
 
 // Idempotente: si el admin ya existe no toca nada (tampoco su contraseña)

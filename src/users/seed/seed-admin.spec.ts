@@ -1,5 +1,5 @@
 import { Model } from 'mongoose';
-import { verifyPassword } from '../password/password';
+import { verifyPassword } from '../../auth/password/password';
 import { User } from '../schemas/user.schema';
 import { seedAdmin } from './seed-admin';
 

@@ -82,7 +82,7 @@
     "coverageDirectory": "../coverage",
     "testEnvironment": "node",
     "transformIgnorePatterns": [
-      "/node_modules/(?!(@nestjs/mongoose)/)"
+      "/node_modules/(?!(@nestjs/mongoose|@nestjs/config)/)"
     ]
   }
 }

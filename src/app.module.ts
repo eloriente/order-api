@@ -7,6 +7,7 @@ import { APP_FILTER } from '@nestjs/core';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { ProductsModule } from './products/products.module';
 import { OrdersModule } from './orders/orders.module';
+import { AuthModule } from './auth/auth.module';
 import * as Joi from 'joi';
 
 @Module({
@@ -16,6 +17,12 @@ import * as Joi from 'joi';
       validationSchema: Joi.object({
         PORT: Joi.number().default(3000),
         MONGO_URI: Joi.string().required().uri(),
+        // "apiKey:userId:role,..." con role admin|customer (ver UsersService)
+        API_USERS: Joi.string()
+          .required()
+          .pattern(
+            /^[^:,\s]+:[^:,\s]+:(admin|customer)(,[^:,\s]+:[^:,\s]+:(admin|customer))*$/,
+          ),
       }),
     }),
     MongooseModule.forRootAsync({
@@ -24,6 +31,7 @@ import * as Joi from 'joi';
         uri: config.getOrThrow<string>('MONGO_URI'),
       }),
     }),
+    AuthModule,
     ProductsModule,
     OrdersModule,
   ],

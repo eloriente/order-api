@@ -15,6 +15,8 @@ import { CreateOrderDto } from './dto/create-order.dto';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
 import { FindOrdersQueryDto } from './dto/find-orders-query.dto';
 import { OrdersService } from './orders.service';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { Role } from '../auth/auth-user.interface';
 
 @Controller('orders')
 export class OrdersController {
@@ -30,11 +32,13 @@ export class OrdersController {
     return this.ordersService.findOne(id);
   }
 
+  @Roles(Role.ADMIN, Role.CUSTOMER)
   @Post()
   create(@Body() createOrderDto: CreateOrderDto) {
     return this.ordersService.create(createOrderDto);
   }
 
+  @Roles(Role.ADMIN)
   @Patch(':id/status')
   updateStatus(
     @Param('id', ParseObjectIdPipe) id: Types.ObjectId,
@@ -43,6 +47,7 @@ export class OrdersController {
     return this.ordersService.updateStatus(id, updateOrderStatusDto);
   }
 
+  @Roles(Role.ADMIN)
   @Delete(':id')
   @HttpCode(204)
   remove(@Param('id', ParseObjectIdPipe) id: Types.ObjectId) {

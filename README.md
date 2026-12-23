@@ -44,6 +44,50 @@ $ npm run start:dev
 $ npm run start:prod
 ```
 
+## Kafka
+
+`POST /orders` publishes an `order.created` event. The `notifications-service` consumer group reads it and sends a confirmation email (simulated with a log entry).
+
+### Setup
+
+```bash
+docker compose up -d
+```
+
+Topic auto-creation is disabled, so create the topics once:
+
+```bash
+docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --topic order.created --partitions 3 --replication-factor 1
+```
+
+```bash
+docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --topic order.created.dlq --partitions 1 --replication-factor 1
+```
+
+Kafka UI is available at http://localhost:8080.
+
+### Delivery guarantees
+
+- **Idempotency:** each `eventId` is stored in MongoDB with a unique index (TTL of 7 days) before sending. A duplicate is skipped.
+- **Trade-off:** if the process dies after storing the `eventId` and before sending, that email is lost. Sending first would avoid the loss but could send it twice.
+- **Retries:** a failed event is attempted 3 times with backoff (500 ms, 1 s) and then goes to `order.created.dlq`.
+- **Invalid payloads:** they go straight to the DLQ, with the error, original topic, partition and offset as headers.
+
+### Known limitations
+
+- There is no outbox: if Kafka is down when an order is created, the order is saved but its event is only logged as an error and never published.
+- If Kafka is down at startup, the consumer does not reconnect until the app is restarted.
+
+### Experiments
+
+- **Partition sharing:** start a second instance with `PORT=3001 npm run start` and check the group members in Kafka UI.
+- **Resume from the last offset:** stop the app, produce a message with `kafka-console-producer.sh`, start it again.
+- **Redelivery:** stop the app, reset the group offsets and start it again. No email should be sent twice while the `eventId`s are still stored.
+
+```bash
+docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:19092 --group notifications-service --topic order.created --reset-offsets --to-earliest --execute
+```
+
 ## Run tests
 
 ```bash

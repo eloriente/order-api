@@ -49,7 +49,9 @@ describe('OrdersService', () => {
     findById: jest.fn(),
     findOne: jest.fn(),
     create: jest.fn(),
-    findByIdAndDelete: jest.fn(),
+    findOneAndUpdate: jest.fn(),
+    findOneAndDelete: jest.fn(),
+    exists: jest.fn(),
   };
 
   // OrdersService usa ProductsService para productos y stock
@@ -380,23 +382,28 @@ describe('OrdersService', () => {
   });
 
   describe('updateStatus', () => {
-    // Documento falso: updateStatus lo modifica y llama a save()
-    const orderDoc = (status: OrderStatus) => {
-      const doc = { ...order, status, save: jest.fn() };
-      doc.save.mockResolvedValue(doc);
-      return doc;
+    type OrderDoc = Omit<typeof order, 'status'> & { status: OrderStatus };
+    const orderDoc = (status: OrderStatus): OrderDoc => ({ ...order, status });
+
+    // findById devuelve el pedido y la actualización condicional tiene éxito
+    const found = (doc: OrderDoc, next: OrderStatus) => {
+      orderModel.findById.mockReturnValue(execResult(doc));
+      orderModel.findOneAndUpdate.mockResolvedValue({ ...doc, status: next });
     };
 
-    it('changes the status and saves the order', async () => {
-      const doc = orderDoc(OrderStatus.PENDING);
-      orderModel.findById.mockReturnValue(execResult(doc));
+    it('updates the status only if it has not changed since it was read', async () => {
+      found(orderDoc(OrderStatus.PENDING), OrderStatus.PAID);
 
       const result = await service.updateStatus(id, {
         status: OrderStatus.PAID,
       });
 
       expect(result.status).toBe(OrderStatus.PAID);
-      expect(doc.save).toHaveBeenCalled();
+      expect(orderModel.findOneAndUpdate).toHaveBeenCalledWith(
+        { _id: id, status: OrderStatus.PENDING },
+        { $set: { status: OrderStatus.PAID } },
+        { returnDocument: 'after' },
+      );
     });
 
     it('throws NotFoundException when it does not exist', async () => {
@@ -407,25 +414,16 @@ describe('OrdersService', () => {
       ).rejects.toThrow(NotFoundException);
     });
 
-    it('throws ConflictException on a forbidden transition (SHIPPED -> PENDING)', async () => {
-      orderModel.findById.mockReturnValue(
-        execResult(orderDoc(OrderStatus.SHIPPED)),
+    it.each([
+      [OrderStatus.SHIPPED, OrderStatus.PENDING],
+      [OrderStatus.CANCELLED, OrderStatus.CANCELLED],
+    ])('rejects %s -> %s without writing', async (from, to) => {
+      orderModel.findById.mockReturnValue(execResult(orderDoc(from)));
+
+      await expect(service.updateStatus(id, { status: to })).rejects.toThrow(
+        ConflictException,
       );
-
-      await expect(
-        service.updateStatus(id, { status: OrderStatus.PENDING }),
-      ).rejects.toThrow(ConflictException);
-    });
-
-    it('does not save nor touch stock when the transition is forbidden', async () => {
-      const doc = orderDoc(OrderStatus.CANCELLED);
-      orderModel.findById.mockReturnValue(execResult(doc));
-
-      await service
-        .updateStatus(id, { status: OrderStatus.CANCELLED })
-        .catch(() => undefined);
-
-      expect(doc.save).not.toHaveBeenCalled();
+      expect(orderModel.findOneAndUpdate).not.toHaveBeenCalled();
       expect(productsService.incrementStock).not.toHaveBeenCalled();
     });
 
@@ -438,8 +436,7 @@ describe('OrdersService', () => {
           { product: otherProduct, quantity: 1, unitPrice: 1000 },
         ],
       };
-      doc.save.mockResolvedValue(doc);
-      orderModel.findById.mockReturnValue(execResult(doc));
+      found(doc, OrderStatus.CANCELLED);
       productsService.incrementStock.mockResolvedValue(undefined);
 
       await service.updateStatus(id, { status: OrderStatus.CANCELLED });
@@ -450,17 +447,36 @@ describe('OrdersService', () => {
         otherProduct,
         1,
       );
-      // Nunca con el id del pedido
-      expect(productsService.incrementStock).not.toHaveBeenCalledWith(
-        id,
-        expect.anything(),
+    });
+
+    it('returns the stock only once when two cancellations run at the same time', async () => {
+      // Modelo falso con estado: la actualización solo entra si el status coincide
+      let stored = OrderStatus.PENDING;
+      orderModel.findById.mockImplementation(() =>
+        execResult(orderDoc(stored)),
       );
+      orderModel.findOneAndUpdate.mockImplementation(
+        (filter: { status: OrderStatus }) => {
+          if (filter.status !== stored) return Promise.resolve(null);
+          stored = OrderStatus.CANCELLED;
+          return Promise.resolve(orderDoc(stored));
+        },
+      );
+      productsService.incrementStock.mockResolvedValue(undefined);
+      const cancel = () =>
+        service.updateStatus(id, { status: OrderStatus.CANCELLED });
+
+      const results = await Promise.allSettled([cancel(), cancel()]);
+
+      expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+      expect((results[1] as PromiseRejectedResult).reason).toBeInstanceOf(
+        ConflictException,
+      );
+      expect(productsService.incrementStock).toHaveBeenCalledTimes(1);
     });
 
     it('does not touch the stock for other transitions', async () => {
-      orderModel.findById.mockReturnValue(
-        execResult(orderDoc(OrderStatus.PENDING)),
-      );
+      found(orderDoc(OrderStatus.PENDING), OrderStatus.PAID);
 
       await service.updateStatus(id, { status: OrderStatus.PAID });
 
@@ -469,17 +485,28 @@ describe('OrdersService', () => {
   });
 
   describe('remove', () => {
-    it('deletes the order', async () => {
-      orderModel.findByIdAndDelete.mockReturnValue(execResult(order));
+    it('deletes the order only if it is cancelled', async () => {
+      orderModel.findOneAndDelete.mockReturnValue(execResult(order));
 
       await expect(service.remove(id)).resolves.toBeUndefined();
-      expect(orderModel.findByIdAndDelete).toHaveBeenCalledWith(id);
+      expect(orderModel.findOneAndDelete).toHaveBeenCalledWith({
+        _id: id,
+        status: OrderStatus.CANCELLED,
+      });
     });
 
     it('throws NotFoundException when it does not exist', async () => {
-      orderModel.findByIdAndDelete.mockReturnValue(execResult(null));
+      orderModel.findOneAndDelete.mockReturnValue(execResult(null));
+      orderModel.exists.mockResolvedValue(null);
 
       await expect(service.remove(id)).rejects.toThrow(NotFoundException);
+    });
+
+    it('throws ConflictException when the order is not cancelled', async () => {
+      orderModel.findOneAndDelete.mockReturnValue(execResult(null));
+      orderModel.exists.mockResolvedValue({ _id: id });
+
+      await expect(service.remove(id)).rejects.toThrow(ConflictException);
     });
   });
 });

@@ -148,10 +148,7 @@ export class OrdersService {
     });
   }
 
-  async updateStatus(
-    id: Types.ObjectId,
-    dto: UpdateOrderStatusDto,
-  ): Promise<OrderDocument> {
+  async updateStatus(id: Types.ObjectId, dto: UpdateOrderStatusDto) {
     const order = await this.orderModel.findById(id).exec();
     if (!order) {
       throw new NotFoundException(`Order ${id.toHexString()} not found`);
@@ -163,21 +160,39 @@ export class OrdersService {
       );
     }
 
-    // Al cancelar, devolver el stock de cada línea (id del PRODUCTO, no del pedido).
-    // Riesgo conocido sin transacciones: si save() falla después, el stock ya
-    // se devolvió con el pedido sin cancelar.
+    const updated = await this.orderModel.findOneAndUpdate(
+      {
+        _id: id,
+        status: order.status,
+      },
+      {
+        $set: { status: dto.status },
+      },
+      {
+        returnDocument: 'after',
+      },
+    );
+
+    if (!updated)
+      throw new ConflictException('Order status changed, try again');
+
     if (dto.status === OrderStatus.CANCELLED) {
       await this.releaseStock(order.items);
     }
 
-    order.status = dto.status;
-    return order.save();
+    return updated;
   }
 
   async remove(id: Types.ObjectId): Promise<void> {
-    const result = await this.orderModel.findByIdAndDelete(id).exec();
-    if (!result) {
+    const deleted = await this.orderModel
+      .findOneAndDelete({ _id: id, status: OrderStatus.CANCELLED })
+      .exec();
+    if (deleted) return;
+
+    const exist = await this.orderModel.exists({ _id: id });
+    if (!exist) {
       throw new NotFoundException(`Order ${id.toHexString()} not found`);
     }
+    throw new ConflictException('Only cancelled orders can be deleted');
   }
 }

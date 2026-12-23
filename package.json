@@ -28,6 +28,7 @@
     "@nestjs/mapped-types": "^2.1.1",
     "@nestjs/mongoose": "^12.0.2",
     "@nestjs/platform-express": "^11.0.1",
+    "@nestjs/terminus": "^12.2.1",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "joi": "^18.3.2",
@@ -73,7 +74,7 @@
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
       "^.+\\.(t|j)s$": [
-        "ts-jest",
+        "<rootDir>/../test/jest-transform.cjs",
         {
           "tsconfig": "<rootDir>/../tsconfig.spec.json"
         }
@@ -85,7 +86,7 @@
     "coverageDirectory": "../coverage",
     "testEnvironment": "node",
     "transformIgnorePatterns": [
-      "/node_modules/(?!(@nestjs/mongoose|@nestjs/config|@nestjs/jwt)/)"
+      "/node_modules/(?!(@nestjs/mongoose|@nestjs/config|@nestjs/jwt|@nestjs/terminus)/)"
     ]
   }
 }

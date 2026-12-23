@@ -11,6 +11,7 @@ import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { KafkaModule } from './kafka/kafka.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { HealthModule } from './health/health.module';
 import Joi from 'joi';
 
 @Module({
@@ -38,6 +39,7 @@ import Joi from 'joi';
     UsersModule,
     KafkaModule,
     NotificationsModule,
+    HealthModule,
   ],
   controllers: [AppController],
   providers: [

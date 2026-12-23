@@ -9,13 +9,13 @@
   "testRegex": ".e2e-spec.ts$",
   "transform": {
     "^.+\\.(t|j)s$": [
-      "ts-jest",
+      "<rootDir>/jest-transform.cjs",
       {
         "tsconfig": "<rootDir>/../tsconfig.spec.json"
       }
     ]
   },
   "transformIgnorePatterns": [
-    "/node_modules/(?!(@nestjs/mongoose|@nestjs/config|@nestjs/jwt)/)"
+    "/node_modules/(?!(@nestjs/mongoose|@nestjs/config|@nestjs/jwt|@nestjs/terminus)/)"
   ]
 }

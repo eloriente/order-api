@@ -10,6 +10,7 @@ import { Types } from 'mongoose';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { FindOrdersQueryDto } from './dto/find-orders-query.dto';
 import { OrdersService } from './orders.service';
+import { Role } from '../auth/auth-user.interface';
 import { Order, OrderStatus } from './schemas/order.schema';
 import { ProductsService } from '../products/products.service';
 
@@ -34,7 +35,7 @@ const findChain = <T>(value: T[]) => {
 const buildQuery = (values: Partial<FindOrdersQueryDto> = {}) =>
   Object.assign(new FindOrdersQueryDto(), values);
 
-// Simula model.findById(id).populate(...).exec()
+// Simula model.findOne(filter).populate(...).exec()
 const populateResult = <T>(value: T) => ({
   populate: jest.fn().mockReturnValue(execResult(value)),
 });
@@ -46,6 +47,7 @@ describe('OrdersService', () => {
     find: jest.fn(),
     countDocuments: jest.fn(),
     findById: jest.fn(),
+    findOne: jest.fn(),
     create: jest.fn(),
     findByIdAndDelete: jest.fn(),
   };
@@ -59,6 +61,10 @@ describe('OrdersService', () => {
 
   const id = new Types.ObjectId();
   const productId = new Types.ObjectId();
+  const userId = new Types.ObjectId().toHexString();
+  const admin = { id: new Types.ObjectId().toHexString(), role: Role.ADMIN };
+  const customer = { id: userId, role: Role.CUSTOMER };
+  const own = { user: new Types.ObjectId(userId) };
   const order = {
     _id: id,
     items: [{ product: productId, quantity: 2, unitPrice: 4999 }],
@@ -91,7 +97,7 @@ describe('OrdersService', () => {
     it('returns a paginated response with defaults (page 1, limit 20)', async () => {
       const chain = mockList();
 
-      await expect(service.findAll(buildQuery())).resolves.toEqual({
+      await expect(service.findAll(buildQuery(), admin)).resolves.toEqual({
         data: [order],
         total: 1,
         page: 1,
@@ -106,7 +112,10 @@ describe('OrdersService', () => {
     it('skips (page - 1) * limit and computes totalPages from the total', async () => {
       const chain = mockList([order], 25);
 
-      const result = await service.findAll(buildQuery({ page: 2, limit: 10 }));
+      const result = await service.findAll(
+        buildQuery({ page: 2, limit: 10 }),
+        admin,
+      );
 
       expect(chain.skip).toHaveBeenCalledWith(10);
       expect(chain.limit).toHaveBeenCalledWith(10);
@@ -116,7 +125,7 @@ describe('OrdersService', () => {
     it('sorts newest first with _id as tiebreaker', async () => {
       const chain = mockList();
 
-      await service.findAll(buildQuery());
+      await service.findAll(buildQuery(), admin);
 
       expect(chain.sort).toHaveBeenCalledWith({ createdAt: -1, _id: -1 });
     });
@@ -124,7 +133,7 @@ describe('OrdersService', () => {
     it('filters by status', async () => {
       mockList();
 
-      await service.findAll(buildQuery({ status: OrderStatus.PAID }));
+      await service.findAll(buildQuery({ status: OrderStatus.PAID }), admin);
 
       const filter = { status: OrderStatus.PAID };
       expect(orderModel.find).toHaveBeenCalledWith(filter);
@@ -141,7 +150,7 @@ describe('OrdersService', () => {
     ])('filters by createdAt range (%s)', async (_label, values, createdAt) => {
       mockList();
 
-      await service.findAll(buildQuery(values));
+      await service.findAll(buildQuery(values), admin);
 
       expect(orderModel.find).toHaveBeenCalledWith({ createdAt });
     });
@@ -149,7 +158,10 @@ describe('OrdersService', () => {
     it('combines status and date filters', async () => {
       mockList();
 
-      await service.findAll(buildQuery({ status: OrderStatus.SHIPPED, from }));
+      await service.findAll(
+        buildQuery({ status: OrderStatus.SHIPPED, from }),
+        admin,
+      );
 
       expect(orderModel.find).toHaveBeenCalledWith({
         status: OrderStatus.SHIPPED,
@@ -158,27 +170,59 @@ describe('OrdersService', () => {
     });
   });
 
+  describe('findAll ownership', () => {
+    beforeEach(() => {
+      orderModel.find.mockReturnValue(findChain([order]));
+      orderModel.countDocuments.mockReturnValue(execResult(1));
+    });
+
+    it('filters both the list and the count by owner for a customer', async () => {
+      await service.findAll(buildQuery({ status: OrderStatus.PAID }), customer);
+
+      const filter = { ...own, status: OrderStatus.PAID };
+      expect(orderModel.find).toHaveBeenCalledWith(filter);
+      expect(orderModel.countDocuments).toHaveBeenCalledWith(filter);
+    });
+
+    it('does not filter by owner for an admin', async () => {
+      await service.findAll(buildQuery(), admin);
+
+      expect(orderModel.find).toHaveBeenCalledWith({});
+      expect(orderModel.countDocuments).toHaveBeenCalledWith({});
+    });
+  });
+
   describe('findOne', () => {
     it('returns the order when it exists', async () => {
-      orderModel.findById.mockReturnValue(populateResult(order));
+      orderModel.findOne.mockReturnValue(populateResult(order));
 
-      await expect(service.findOne(id)).resolves.toEqual(order);
-      expect(orderModel.findById).toHaveBeenCalledWith(id);
+      await expect(service.findOne(id, admin)).resolves.toEqual(order);
+      expect(orderModel.findOne).toHaveBeenCalledWith({ _id: id });
     });
 
     it('throws NotFoundException when it does not exist', async () => {
-      orderModel.findById.mockReturnValue(populateResult(null));
+      orderModel.findOne.mockReturnValue(populateResult(null));
 
-      await expect(service.findOne(id)).rejects.toThrow(NotFoundException);
+      await expect(service.findOne(id, admin)).rejects.toThrow(
+        NotFoundException,
+      );
     });
 
     it('populates the product name and SKU of each item', async () => {
       const query = populateResult(order);
-      orderModel.findById.mockReturnValue(query);
+      orderModel.findOne.mockReturnValue(query);
 
-      await service.findOne(id);
+      await service.findOne(id, admin);
 
       expect(query.populate).toHaveBeenCalledWith('items.product', 'name sku');
+    });
+
+    it('restricts a customer to their own order', async () => {
+      orderModel.findOne.mockReturnValue(populateResult(order));
+
+      await service.findOne(id, customer);
+
+      expect(orderModel.findOne).toHaveBeenCalledWith({ _id: id, ...own });
     });
   });
 
@@ -190,7 +234,7 @@ describe('OrdersService', () => {
     it('loads all the products of the order in a single query', async () => {
       productsService.findByIds.mockResolvedValue([]);
 
-      await service.create(dto).catch(() => undefined);
+      await service.create(dto, userId).catch(() => undefined);
 
       expect(productsService.findByIds).toHaveBeenCalledTimes(1);
       expect(productsService.findByIds).toHaveBeenCalledWith([
@@ -222,7 +266,9 @@ describe('OrdersService', () => {
     it('throws BadRequestException listing the products that do not exist', async () => {
       productsService.findByIds.mockResolvedValue([keyboard]);
 
-      const error = await service.create(twoItems).catch((e: unknown) => e);
+      const error = await service
+        .create(twoItems, userId)
+        .catch((e: unknown) => e);
 
       expect(error).toBeInstanceOf(BadRequestException);
       expect((error as Error).message).toContain(mouseId.toHexString());
@@ -233,11 +279,14 @@ describe('OrdersService', () => {
     it('accepts product ids in upper case', async () => {
       happyPath();
 
-      await service.create({
-        items: [
-          { product: productId.toHexString().toUpperCase(), quantity: 1 },
-        ],
-      });
+      await service.create(
+        {
+          items: [
+            { product: productId.toHexString().toUpperCase(), quantity: 1 },
+          ],
+        },
+        userId,
+      );
 
       expect(productsService.findByIds).toHaveBeenCalledWith([
         productId.toHexString(),
@@ -247,7 +296,7 @@ describe('OrdersService', () => {
     it('copies unitPrice from the product in the database', async () => {
       happyPath();
 
-      const created = await service.create(twoItems);
+      const created = await service.create(twoItems, userId);
 
       expect(created.items).toEqual([
         { product: productId, quantity: 2, unitPrice: 4999 },
@@ -258,15 +307,25 @@ describe('OrdersService', () => {
     it('computes total as sum of unitPrice * quantity', async () => {
       happyPath();
 
-      const created = await service.create(twoItems);
+      const created = await service.create(twoItems, userId);
 
       expect(created.total).toBe(2 * 4999 + 3 * 1500); // 14498
+    });
+
+    it('stores the authenticated user as owner of the order', async () => {
+      happyPath();
+
+      await service.create(twoItems, userId);
+
+      expect(orderModel.create).toHaveBeenCalledWith(
+        expect.objectContaining({ user: new Types.ObjectId(userId) }),
+      );
     });
 
     it('reserves stock for every item', async () => {
       happyPath();
 
-      await service.create(twoItems);
+      await service.create(twoItems, userId);
 
       expect(productsService.decrementStock).toHaveBeenCalledTimes(2);
       expect(productsService.decrementStock).toHaveBeenCalledWith(productId, 2);
@@ -281,7 +340,9 @@ describe('OrdersService', () => {
         .mockResolvedValueOnce(true)
         .mockResolvedValueOnce(false);
 
-      await expect(service.create(twoItems)).rejects.toThrow(ConflictException);
+      await expect(service.create(twoItems, userId)).rejects.toThrow(
+        ConflictException,
+      );
 
       // Solo se devuelve lo que se llegó a reservar
       expect(productsService.incrementStock).toHaveBeenCalledTimes(1);
@@ -294,7 +355,7 @@ describe('OrdersService', () => {
       const dbError = new Error('db down');
       orderModel.create.mockRejectedValue(dbError);
 
-      await expect(service.create(twoItems)).rejects.toBe(dbError);
+      await expect(service.create(twoItems, userId)).rejects.toBe(dbError);
 
       expect(productsService.incrementStock).toHaveBeenCalledWith(productId, 2);
       expect(productsService.incrementStock).toHaveBeenCalledWith(mouseId, 3);
@@ -310,7 +371,9 @@ describe('OrdersService', () => {
         .mockResolvedValueOnce(false);
       productsService.incrementStock.mockRejectedValue(new Error('db down'));
 
-      await expect(service.create(twoItems)).rejects.toThrow(ConflictException);
+      await expect(service.create(twoItems, userId)).rejects.toThrow(
+        ConflictException,
+      );
       expect(logError).toHaveBeenCalled(); // queda registrado para revisarlo
       logError.mockRestore();
     });

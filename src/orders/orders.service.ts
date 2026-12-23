@@ -20,6 +20,7 @@ import {
 import { ProductsService } from '../products/products.service';
 import { ProductDocument } from '../products/schemas/product.schema';
 import { canTransition } from './order-status.transitions';
+import { AuthUser, Role } from '../auth/auth-user.interface';
 
 @Injectable()
 export class OrdersService {
@@ -30,10 +31,13 @@ export class OrdersService {
     private readonly productsService: ProductsService,
   ) {}
 
-  async findAll(query: FindOrdersQueryDto): Promise<Paginated<OrderDocument>> {
+  async findAll(
+    query: FindOrdersQueryDto,
+    user: AuthUser,
+  ): Promise<Paginated<OrderDocument>> {
     const { page, limit, status, from, to } = query;
 
-    const filter: QueryFilter<Order> = {};
+    const filter: QueryFilter<Order> = this.ownerFilter(user);
     if (status) {
       filter.status = status;
     }
@@ -58,9 +62,10 @@ export class OrdersService {
     return { data, total, page, limit, totalPages: Math.ceil(total / limit) };
   }
 
-  async findOne(id: Types.ObjectId): Promise<OrderDocument> {
+  async findOne(id: Types.ObjectId, user: AuthUser): Promise<OrderDocument> {
+    // Un pedido ajeno da 404 (no 403) para no revelar que el id existe
     const order = await this.orderModel
-      .findById(id)
+      .findOne({ _id: id, ...this.ownerFilter(user) })
       .populate('items.product', 'name sku')
       .exec();
     if (!order) {
@@ -69,9 +74,7 @@ export class OrdersService {
     return order;
   }
 
-  async create(dto: CreateOrderDto): Promise<OrderDocument> {
-    // 1) Cargar todos los productos del pedido en UNA consulta ($in).
-    //    toLowerCase: un ObjectId en hex puede llegar en mayúsculas.
+  async create(dto: CreateOrderDto, userId: string): Promise<OrderDocument> {
     const ids = dto.items.map((item) => item.product.toLowerCase());
     const products = await this.productsService.findByIds(ids);
     const productsById = new Map(products.map((p) => [p._id.toHexString(), p]));
@@ -83,7 +86,6 @@ export class OrdersService {
       );
     }
 
-    // 2) Líneas y total. El precio SIEMPRE sale de la BD, nunca del cliente.
     const items: OrderItem[] = dto.items.map((item, i) => {
       const product = productsById.get(ids[i]) as ProductDocument;
       return {
@@ -97,8 +99,6 @@ export class OrdersService {
       0,
     );
 
-    // 3) Reservar stock línea a línea (atómico por producto). Secuencial para
-    //    saber exactamente qué hay que devolver si algo falla (compensación).
     const reserved: OrderItem[] = [];
     try {
       for (const item of items) {
@@ -114,16 +114,24 @@ export class OrdersService {
         reserved.push(item);
       }
 
-      // 4) Guardar el pedido
-      return await this.orderModel.create({ items, total });
+      return await this.orderModel.create({
+        items,
+        total,
+        user: new Types.ObjectId(userId),
+      });
     } catch (error) {
-      // Compensación: devolver lo reservado y propagar el error original
       await this.releaseStock(reserved);
       throw error;
     }
   }
 
-  /** Devuelve el stock de las líneas. Si una devolución falla, la registra y sigue. */
+  // El admin ve todos los pedidos; el resto, solo los suyos
+  private ownerFilter(user: AuthUser): QueryFilter<Order> {
+    return user.role === Role.ADMIN
+      ? {}
+      : { user: new Types.ObjectId(user.id) };
+  }
+
   private async releaseStock(items: OrderItem[]): Promise<void> {
     const results = await Promise.allSettled(
       items.map((item) =>

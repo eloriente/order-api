@@ -16,26 +16,33 @@ import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
 import { FindOrdersQueryDto } from './dto/find-orders-query.dto';
 import { OrdersService } from './orders.service';
 import { Roles } from '../auth/decorators/roles.decorator';
-import { Role } from '../auth/auth-user.interface';
+import { AuthUser, Role } from '../auth/auth-user.interface';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
 
 @Controller('orders')
 export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
 
   @Get()
-  findAll(@Query() query: FindOrdersQueryDto) {
-    return this.ordersService.findAll(query);
+  findAll(@Query() query: FindOrdersQueryDto, @CurrentUser() user: AuthUser) {
+    return this.ordersService.findAll(query, user);
   }
 
   @Get(':id')
-  findOne(@Param('id', ParseObjectIdPipe) id: Types.ObjectId) {
-    return this.ordersService.findOne(id);
+  findOne(
+    @Param('id', ParseObjectIdPipe) id: Types.ObjectId,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.ordersService.findOne(id, user);
   }
 
   @Roles(Role.ADMIN, Role.CUSTOMER)
   @Post()
-  create(@Body() createOrderDto: CreateOrderDto) {
-    return this.ordersService.create(createOrderDto);
+  create(
+    @Body() createOrderDto: CreateOrderDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.ordersService.create(createOrderDto, user.id);
   }
 
   @Roles(Role.ADMIN)

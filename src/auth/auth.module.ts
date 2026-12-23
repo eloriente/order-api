@@ -26,8 +26,6 @@ import { RolesGuard } from './guards/roles.guard';
   controllers: [AuthController],
   providers: [
     AuthService,
-    // Guards globales. Se ejecutan EN ESTE ORDEN:
-    // primero autenticación (401) y después autorización (403).
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],

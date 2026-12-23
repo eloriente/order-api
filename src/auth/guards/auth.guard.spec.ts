@@ -7,7 +7,6 @@ import { AuthGuard } from './auth.guard';
 
 describe('AuthGuard', () => {
   const reflector = { getAllAndOverride: jest.fn() };
-  // JwtService real: así se prueban firma, caducidad y algoritmo de verdad
   const jwt = new JwtService({
     secret: 'test-secret-test-secret-test-secret',
     signOptions: { algorithm: 'HS256' },

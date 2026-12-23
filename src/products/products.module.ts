@@ -10,7 +10,6 @@ import { ProductSchema, Product } from './schemas/product.schema';
   ],
   controllers: [ProductsController],
   providers: [ProductsService],
-  // OrdersService lo usa para consultar productos y mover stock
   exports: [ProductsService],
 })
 export class ProductsModule {}

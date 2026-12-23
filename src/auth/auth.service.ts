@@ -13,7 +13,6 @@ export class AuthService {
 
   async login({ email, password }: LoginDto) {
     const user = await this.users.findByEmail(email);
-    // Mismo mensaje si el email no existe o la contraseña es incorrecta
     if (!user || !(await verifyPassword(password, user.passwordHash))) {
       throw new UnauthorizedException('Invalid credentials');
     }

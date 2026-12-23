@@ -13,12 +13,12 @@ import { OrdersService } from './orders.service';
 import { Role } from '../auth/auth-user.interface';
 import { Order, OrderStatus } from './schemas/order.schema';
 import { ProductsService } from '../products/products.service';
+import { OrderEventsProducer } from '../kafka/order-events.producer';
 
 const execResult = <T>(value: T) => ({
   exec: jest.fn().mockResolvedValue(value),
 });
 
-// Simula model.find(filter).sort().skip().limit().exec()
 const findChain = <T>(value: T[]) => {
   const chain = {
     sort: jest.fn(),
@@ -35,7 +35,6 @@ const findChain = <T>(value: T[]) => {
 const buildQuery = (values: Partial<FindOrdersQueryDto> = {}) =>
   Object.assign(new FindOrdersQueryDto(), values);
 
-// Simula model.findOne(filter).populate(...).exec()
 const populateResult = <T>(value: T) => ({
   populate: jest.fn().mockReturnValue(execResult(value)),
 });
@@ -54,12 +53,13 @@ describe('OrdersService', () => {
     exists: jest.fn(),
   };
 
-  // OrdersService usa ProductsService para productos y stock
   const productsService = {
     findByIds: jest.fn(),
     decrementStock: jest.fn(),
     incrementStock: jest.fn(),
   };
+
+  const orderEvents = { publish: jest.fn() };
 
   const id = new Types.ObjectId();
   const productId = new Types.ObjectId();
@@ -82,6 +82,7 @@ describe('OrdersService', () => {
         OrdersService,
         { provide: getModelToken(Order.name), useValue: orderModel },
         { provide: ProductsService, useValue: productsService },
+        { provide: OrderEventsProducer, useValue: orderEvents },
       ],
     }).compile();
 
@@ -244,7 +245,6 @@ describe('OrdersService', () => {
       ]);
     });
 
-    // Dos productos de catálogo con precio y stock
     const keyboard = { _id: productId, price: 4999, stock: 10 };
     const mouseId = new Types.ObjectId();
     const mouse = { _id: mouseId, price: 1500, stock: 10 };
@@ -255,13 +255,17 @@ describe('OrdersService', () => {
       ],
     };
 
-    // Camino feliz por defecto: productos existen, hay stock y se guarda
     const happyPath = () => {
       productsService.findByIds.mockResolvedValue([keyboard, mouse]);
       productsService.decrementStock.mockResolvedValue(true);
       productsService.incrementStock.mockResolvedValue(undefined);
       orderModel.create.mockImplementation((data: object) =>
-        Promise.resolve({ _id: id, status: OrderStatus.PENDING, ...data }),
+        Promise.resolve({
+          _id: id,
+          id: id.toHexString(),
+          status: OrderStatus.PENDING,
+          ...data,
+        }),
       );
     };
 
@@ -276,6 +280,41 @@ describe('OrdersService', () => {
       expect((error as Error).message).toContain(mouseId.toHexString());
       expect(productsService.decrementStock).not.toHaveBeenCalled();
       expect(orderModel.create).not.toHaveBeenCalled();
+      expect(orderEvents.publish).not.toHaveBeenCalled();
+    });
+
+    it('publishes order.created with the order id as key', async () => {
+      happyPath();
+
+      await service.create(twoItems, userId);
+
+      expect(orderEvents.publish).toHaveBeenCalledTimes(1);
+      expect(orderEvents.publish).toHaveBeenCalledWith(
+        'order.created',
+        id.toHexString(),
+        {
+          eventId: expect.any(String) as string,
+          occurredAt: expect.any(String) as string,
+          version: 1,
+          data: {
+            orderId: id.toHexString(),
+            userId,
+            total: 2 * 4999 + 3 * 1500,
+            items: [
+              {
+                productId: productId.toHexString(),
+                quantity: 2,
+                unitPrice: 4999,
+              },
+              {
+                productId: mouseId.toHexString(),
+                quantity: 3,
+                unitPrice: 1500,
+              },
+            ],
+          },
+        },
+      );
     });
 
     it('accepts product ids in upper case', async () => {
@@ -311,7 +350,7 @@ describe('OrdersService', () => {
 
       const created = await service.create(twoItems, userId);
 
-      expect(created.total).toBe(2 * 4999 + 3 * 1500); // 14498
+      expect(created.total).toBe(2 * 4999 + 3 * 1500);
     });
 
     it('stores the authenticated user as owner of the order', async () => {
@@ -337,7 +376,6 @@ describe('OrdersService', () => {
 
     it('releases already reserved stock and throws ConflictException when an item has no stock', async () => {
       happyPath();
-      // El teclado se reserva bien; el ratón no tiene stock
       productsService.decrementStock
         .mockResolvedValueOnce(true)
         .mockResolvedValueOnce(false);
@@ -346,10 +384,10 @@ describe('OrdersService', () => {
         ConflictException,
       );
 
-      // Solo se devuelve lo que se llegó a reservar
       expect(productsService.incrementStock).toHaveBeenCalledTimes(1);
       expect(productsService.incrementStock).toHaveBeenCalledWith(productId, 2);
       expect(orderModel.create).not.toHaveBeenCalled();
+      expect(orderEvents.publish).not.toHaveBeenCalled();
     });
 
     it('releases all reserved stock if saving the order fails', async () => {
@@ -361,6 +399,7 @@ describe('OrdersService', () => {
 
       expect(productsService.incrementStock).toHaveBeenCalledWith(productId, 2);
       expect(productsService.incrementStock).toHaveBeenCalledWith(mouseId, 3);
+      expect(orderEvents.publish).not.toHaveBeenCalled();
     });
 
     it('still throws the original error if releasing stock fails', async () => {
@@ -376,7 +415,7 @@ describe('OrdersService', () => {
       await expect(service.create(twoItems, userId)).rejects.toThrow(
         ConflictException,
       );
-      expect(logError).toHaveBeenCalled(); // queda registrado para revisarlo
+      expect(logError).toHaveBeenCalled();
       logError.mockRestore();
     });
   });
@@ -385,7 +424,6 @@ describe('OrdersService', () => {
     type OrderDoc = Omit<typeof order, 'status'> & { status: OrderStatus };
     const orderDoc = (status: OrderStatus): OrderDoc => ({ ...order, status });
 
-    // findById devuelve el pedido y la actualización condicional tiene éxito
     const found = (doc: OrderDoc, next: OrderStatus) => {
       orderModel.findById.mockReturnValue(execResult(doc));
       orderModel.findOneAndUpdate.mockResolvedValue({ ...doc, status: next });
@@ -450,7 +488,6 @@ describe('OrdersService', () => {
     });
 
     it('returns the stock only once when two cancellations run at the same time', async () => {
-      // Modelo falso con estado: la actualización solo entra si el status coincide
       let stored = OrderStatus.PENDING;
       orderModel.findById.mockImplementation(() =>
         execResult(orderDoc(stored)),

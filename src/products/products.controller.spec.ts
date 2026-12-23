@@ -4,7 +4,6 @@ import { FindProductsQueryDto } from './dto/find-products-query.dto';
 import { ProductsController } from './products.controller';
 import { ProductsService } from './products.service';
 
-// El controller solo delega en el service: se prueba con el service simulado.
 describe('ProductsController', () => {
   let controller: ProductsController;
 

@@ -13,6 +13,7 @@ async function bootstrap() {
     }),
   );
   const ENV = app.get(ConfigService);
+  app.enableShutdownHooks();
   await app.listen(ENV.getOrThrow<number>('PORT'));
 }
-bootstrap();
+void bootstrap();

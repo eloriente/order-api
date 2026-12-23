@@ -7,7 +7,6 @@ import {
 import { Error as MongooseError, mongo } from 'mongoose';
 import { AllExceptionsFilter } from './all-exceptions.filter';
 
-// ArgumentsHost falso: el filtro solo usa switchToHttp() -> request/response.
 const createHost = (url = '/products/123', method = 'GET') => {
   const json = jest.fn();
   const status = jest.fn().mockReturnValue({ json });
@@ -24,7 +23,6 @@ describe('AllExceptionsFilter', () => {
   const filter = new AllExceptionsFilter();
 
   beforeEach(() => {
-    // Silencia el log de los 500 en la salida de los tests
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
   });
 

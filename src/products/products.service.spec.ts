@@ -8,14 +8,10 @@ import { UpdateProductDto } from './dto/update-product.dto';
 import { ProductsService } from './products.service';
 import { Product } from './schemas/product.schema';
 
-// Las queries de Mongoose (find, findById...) devuelven un objeto con .exec().
-// Este helper simula esa forma: model.findById(id).exec() -> Promise<value>
 const execResult = <T>(value: T) => ({
   exec: jest.fn().mockResolvedValue(value),
 });
 
-// Simula model.find(filter).sort().skip().limit().exec():
-// cada método devuelve la misma cadena y solo exec resuelve el resultado.
 const findChain = <T>(value: T[]) => {
   const chain = {
     sort: jest.fn(),
@@ -35,7 +31,6 @@ const buildQuery = (values: Partial<FindProductsQueryDto> = {}) =>
 describe('ProductsService', () => {
   let service: ProductsService;
 
-  // Modelo falso: solo los métodos que usa el service, sin tocar Mongo.
   const productModel = {
     find: jest.fn(),
     countDocuments: jest.fn(),
@@ -61,7 +56,6 @@ describe('ProductsService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ProductsService,
-        // Mismo token que usa @InjectModel(Product.name)
         { provide: getModelToken(Product.name), useValue: productModel },
       ],
     }).compile();
@@ -70,7 +64,6 @@ describe('ProductsService', () => {
   });
 
   describe('showProducts', () => {
-    // Por defecto: una página con un producto y total 1
     const mockList = (data: unknown[] = [product], total = data.length) => {
       const chain = findChain(data);
       productModel.find.mockReturnValue(chain);
@@ -279,7 +272,6 @@ describe('ProductsService', () => {
 
       await expect(service.incrementStock(id, 3)).resolves.toBeUndefined();
 
-      // Solo _id: devolver stock no puede depender del stock actual
       expect(productModel.updateOne).toHaveBeenCalledWith(
         { _id: id },
         { $inc: { stock: 3 } },

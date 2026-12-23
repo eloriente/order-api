@@ -4,7 +4,6 @@ import { OrderStatus } from './schemas/order.schema';
 const { PENDING, PAID, SHIPPED, CANCELLED } = OrderStatus;
 
 describe('order status transitions', () => {
-  // Las únicas transiciones válidas. Todo lo demás debe estar prohibido.
   const allowed: [OrderStatus, OrderStatus][] = [
     [PENDING, PAID],
     [PENDING, CANCELLED],
@@ -12,7 +11,6 @@ describe('order status transitions', () => {
     [PAID, CANCELLED],
   ];
 
-  // Las 16 parejas posibles (4 x 4), con el resultado esperado de cada una
   const allStatuses = Object.values(OrderStatus);
   const matrix = allStatuses.flatMap((from) =>
     allStatuses.map(

@@ -5,13 +5,11 @@ export enum Role {
   ADMIN = 'admin',
 }
 
-// Lo que AuthGuard deja en request.user, sacado del JWT verificado
 export interface AuthUser {
   id: string;
   role: Role;
 }
 
-// Request de Express con el usuario ya resuelto por AuthGuard
 export interface RequestWithUser extends Request {
   user?: AuthUser;
 }

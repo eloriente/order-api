@@ -21,6 +21,8 @@ import { ProductsService } from '../products/products.service';
 import { ProductDocument } from '../products/schemas/product.schema';
 import { canTransition } from './order-status.transitions';
 import { AuthUser, Role } from '../auth/auth-user.interface';
+import { OrderEventsProducer } from '../kafka/order-events.producer';
+import { randomUUID } from 'node:crypto';
 
 @Injectable()
 export class OrdersService {
@@ -28,6 +30,7 @@ export class OrdersService {
 
   constructor(
     @InjectModel(Order.name) private readonly orderModel: Model<Order>,
+    private readonly orderEvents: OrderEventsProducer,
     private readonly productsService: ProductsService,
   ) {}
 
@@ -41,7 +44,6 @@ export class OrdersService {
     if (status) {
       filter.status = status;
     }
-    // from inclusivo, to exclusivo: ?from=2026-12-01&to=2027-01-01 = todo diciembre
     if (from || to) {
       const createdAt: { $gte?: Date; $lt?: Date } = {};
       if (from) createdAt.$gte = from;
@@ -63,7 +65,6 @@ export class OrdersService {
   }
 
   async findOne(id: Types.ObjectId, user: AuthUser): Promise<OrderDocument> {
-    // Un pedido ajeno da 404 (no 403) para no revelar que el id existe
     const order = await this.orderModel
       .findOne({ _id: id, ...this.ownerFilter(user) })
       .populate('items.product', 'name sku')
@@ -100,6 +101,7 @@ export class OrdersService {
     );
 
     const reserved: OrderItem[] = [];
+    let order: OrderDocument;
     try {
       for (const item of items) {
         const ok = await this.productsService.decrementStock(
@@ -114,7 +116,7 @@ export class OrdersService {
         reserved.push(item);
       }
 
-      return await this.orderModel.create({
+      order = await this.orderModel.create({
         items,
         total,
         user: new Types.ObjectId(userId),
@@ -123,9 +125,24 @@ export class OrdersService {
       await this.releaseStock(reserved);
       throw error;
     }
+    await this.orderEvents.publish('order.created', order.id, {
+      eventId: randomUUID(),
+      occurredAt: new Date().toISOString(),
+      version: 1,
+      data: {
+        orderId: order.id,
+        userId,
+        items: order.items.map((o) => ({
+          productId: o.product.toString(),
+          quantity: o.quantity,
+          unitPrice: o.unitPrice,
+        })),
+        total: order.total,
+      },
+    });
+    return order;
   }
 
-  // El admin ve todos los pedidos; el resto, solo los suyos
   private ownerFilter(user: AuthUser): QueryFilter<Order> {
     return user.role === Role.ADMIN
       ? {}

@@ -28,7 +28,6 @@ export class AuthGuard implements CanActivate {
     if (type !== 'Bearer' || !token) throw new UnauthorizedException();
 
     try {
-      // Comprueba firma, caducidad y algoritmo (ver AuthModule)
       const { sub, role } = await this.jwt.verifyAsync<{
         sub: string;
         role: Role;

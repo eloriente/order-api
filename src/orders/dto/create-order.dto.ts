@@ -10,8 +10,6 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-// El cliente solo indica qué productos y cuántos.
-// unitPrice, total y status los calcula/asigna el servidor.
 export class CreateOrderItemDto {
   @IsMongoId()
   product!: string;

@@ -12,7 +12,6 @@ export class Product {
   @Prop({ required: true, unique: true, trim: true, uppercase: true })
   sku!: string;
 
-  // Precio en céntimos (1999 = 19,99 €) para evitar errores de coma flotante
   @Prop({ required: true, min: 0, validate: Number.isInteger })
   price!: number;
 

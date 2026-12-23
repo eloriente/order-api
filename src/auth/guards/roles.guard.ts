@@ -8,9 +8,6 @@ import { Reflector } from '@nestjs/core';
 import { RequestWithUser, Role } from '../auth-user.interface';
 import { ROLES_KEY } from '../decorators/roles.decorator';
 
-// AUTORIZACIÓN: ¿puedes hacer esto? -> 403 si tu rol no está permitido.
-// Se ejecuta DESPUÉS de AuthGuard, así que request.user ya existe
-// (salvo en rutas @Public()).
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}

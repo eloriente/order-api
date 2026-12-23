@@ -27,7 +27,6 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const { status, message } = this.map(exception);
 
     if (status >= 500) {
-      // El detalle (stack) solo va al log, nunca al cliente.
       this.logger.error(
         `${request.method} ${request.url}`,
         exception instanceof Error ? exception.stack : String(exception),

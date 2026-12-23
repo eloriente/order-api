@@ -9,6 +9,7 @@ import { ProductsModule } from './products/products.module';
 import { OrdersModule } from './orders/orders.module';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
+import { KafkaModule } from './kafka/kafka.module';
 import Joi from 'joi';
 
 @Module({
@@ -19,8 +20,9 @@ import Joi from 'joi';
         PORT: Joi.number().default(3000),
         MONGO_URI: Joi.string().required().uri(),
         JWT_SECRET: Joi.string().min(32).required(),
-        // En segundos
         JWT_EXPIRES_IN: Joi.number().integer().positive().default(900),
+        KAFKA_BROKERS: Joi.string().required(),
+        KAFKA_CLIENT_ID: Joi.string().default('orders-api'),
       }),
     }),
     MongooseModule.forRootAsync({
@@ -33,11 +35,11 @@ import Joi from 'joi';
     ProductsModule,
     OrdersModule,
     UsersModule,
+    KafkaModule,
   ],
   controllers: [AppController],
   providers: [
     AppService,
-    // Global y dentro del módulo: también se aplica en los tests e2e
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
   ],
 })

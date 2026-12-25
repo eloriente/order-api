@@ -12,6 +12,7 @@ import { UsersModule } from './users/users.module';
 import { KafkaModule } from './kafka/kafka.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { HealthModule } from './health/health.module';
+import { CacheModule } from './cache/cache.module';
 import Joi from 'joi';
 
 @Module({
@@ -25,6 +26,8 @@ import Joi from 'joi';
         JWT_EXPIRES_IN: Joi.number().integer().positive().default(900),
         KAFKA_BROKERS: Joi.string().required(),
         KAFKA_CLIENT_ID: Joi.string().default('orders-api'),
+        REDIS_URL: Joi.string().required().uri(),
+        CACHE_TTL_SECONDS: Joi.number().integer().positive().default(60),
       }),
     }),
     MongooseModule.forRootAsync({
@@ -40,6 +43,7 @@ import Joi from 'joi';
     KafkaModule,
     NotificationsModule,
     HealthModule,
+    CacheModule,
   ],
   controllers: [AppController],
   providers: [

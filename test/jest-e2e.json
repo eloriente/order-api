@@ -17,5 +17,12 @@
   },
   "transformIgnorePatterns": [
     "/node_modules/(?!(@nestjs/mongoose|@nestjs/config|@nestjs/jwt|@nestjs/terminus)/)"
-  ]
+  ],
+  "globalSetup": "<rootDir>/global-setup.ts",
+  "globalTeardown": "<rootDir>/global-teardown.ts",
+  "setupFiles": [
+    "<rootDir>/setup-env.ts"
+  ],
+  "maxWorkers": 1,
+  "testTimeout": 20000
 }

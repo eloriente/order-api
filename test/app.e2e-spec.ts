@@ -1,25 +1,27 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
-import { App } from 'supertest/types';
-import { AppModule } from './../src/app.module';
+import { createTestApp, TestApp } from './utils/create-app';
 
-describe('AppController (e2e)', () => {
-  let app: INestApplication<App>;
+describe('App and health (e2e)', () => {
+  let testApp: TestApp;
+  const http = () => request(testApp.app.getHttpServer());
 
-  beforeEach(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    await app.init();
+  beforeAll(async () => {
+    testApp = await createTestApp();
   });
 
-  it('/ (GET)', () => {
-    return request(app.getHttpServer())
-      .get('/')
-      .expect(200)
-      .expect('Hello World!');
+  afterAll(async () => {
+    await testApp.app.close();
+  });
+
+  it('GET / is public', () => http().get('/').expect(200, 'Hello World!'));
+
+  it('GET /health/live', () => http().get('/health/live').expect(200));
+
+  it('GET /health/ready checks MongoDB', async () => {
+    const response = await http().get('/health/ready').expect(200);
+
+    expect(response.body).toMatchObject({
+      details: { mongodb: { status: 'up' } },
+    });
   });
 });

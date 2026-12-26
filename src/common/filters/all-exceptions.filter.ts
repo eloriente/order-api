@@ -4,7 +4,6 @@ import {
   ExceptionFilter,
   HttpException,
   HttpStatus,
-  Logger,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { ErrorResponse } from '../interfaces/error-response.interface';
@@ -17,8 +16,6 @@ interface MappedError {
 
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
-  private readonly logger = new Logger(AllExceptionsFilter.name);
-
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
@@ -27,10 +24,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const { status, message } = this.map(exception);
 
     if (status >= 500) {
-      this.logger.error(
-        `${request.method} ${request.url}`,
-        exception instanceof Error ? exception.stack : String(exception),
-      );
+      response.err =
+        exception instanceof Error ? exception : new Error(String(exception));
     }
 
     const body: ErrorResponse = {

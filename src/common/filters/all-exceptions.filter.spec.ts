@@ -1,7 +1,6 @@
 import {
   ArgumentsHost,
   BadRequestException,
-  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Error as MongooseError, mongo } from 'mongoose';
@@ -10,23 +9,18 @@ import { AllExceptionsFilter } from './all-exceptions.filter';
 const createHost = (url = '/products/123', method = 'GET') => {
   const json = jest.fn();
   const status = jest.fn().mockReturnValue({ json });
+  const response: { status: jest.Mock; err?: Error } = { status };
   const host = {
     switchToHttp: () => ({
-      getResponse: () => ({ status }),
+      getResponse: () => response,
       getRequest: () => ({ url, method }),
     }),
   } as unknown as ArgumentsHost;
-  return { host, status, json };
+  return { host, status, json, response };
 };
 
 describe('AllExceptionsFilter', () => {
   const filter = new AllExceptionsFilter();
-
-  beforeEach(() => {
-    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-  });
-
-  afterEach(() => jest.restoreAllMocks());
 
   it('keeps status and message of Nest HTTP exceptions', () => {
     const { host, status, json } = createHost();
@@ -55,11 +49,11 @@ describe('AllExceptionsFilter', () => {
     );
   });
 
-  it('returns a generic 500 for unknown errors and logs the details', () => {
-    const { host, status, json } = createHost();
-    const logError = jest.spyOn(Logger.prototype, 'error');
+  it('returns a generic 500 for unknown errors and hands the error to the logger', () => {
+    const { host, status, json, response } = createHost();
+    const error = new Error('connection string with password leaked');
 
-    filter.catch(new Error('connection string with password leaked'), host);
+    filter.catch(error, host);
 
     expect(status).toHaveBeenCalledWith(500);
     expect(json).toHaveBeenCalledWith(
@@ -69,7 +63,7 @@ describe('AllExceptionsFilter', () => {
         message: 'Internal server error',
       }),
     );
-    expect(logError).toHaveBeenCalled();
+    expect(response.err).toBe(error);
   });
 
   it('adds an ISO timestamp', () => {

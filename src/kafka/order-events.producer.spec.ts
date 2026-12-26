@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Kafka } from 'kafkajs';
+import { PinoLogger } from 'nestjs-pino';
 import { OrderEventsProducer } from './order-events.producer';
 
 jest.mock('kafkajs', () => ({ Kafka: jest.fn() }));
@@ -19,11 +20,15 @@ describe('OrderEventsProducer', () => {
     getOrThrow: (key: string) => env[key],
   } as unknown as ConfigService;
 
+  const bindings = jest.fn();
+  const pino = { logger: { bindings } } as unknown as PinoLogger;
+
   let producer: OrderEventsProducer;
   let logError: jest.SpyInstance;
 
   beforeEach(() => {
     jest.resetAllMocks();
+    bindings.mockReturnValue({});
     jest
       .mocked(Kafka)
       .mockImplementation(
@@ -32,7 +37,7 @@ describe('OrderEventsProducer', () => {
     logError = jest
       .spyOn(Logger.prototype, 'error')
       .mockImplementation(() => undefined);
-    producer = new OrderEventsProducer(config);
+    producer = new OrderEventsProducer(config, pino);
   });
 
   afterEach(() => logError.mockRestore());
@@ -60,6 +65,23 @@ describe('OrderEventsProducer', () => {
     expect(client.send).toHaveBeenCalledWith({
       topic: 'order.created',
       messages: [{ key: 'order-1', value: '{"version":1}' }],
+    });
+  });
+
+  it('sends the correlation id as a header, not in the payload', async () => {
+    bindings.mockReturnValue({ correlationId: 'request-12345' });
+
+    await producer.publish('order.created', 'order-1', { version: 1 });
+
+    expect(client.send).toHaveBeenCalledWith({
+      topic: 'order.created',
+      messages: [
+        {
+          key: 'order-1',
+          value: '{"version":1}',
+          headers: { 'x-correlation-id': 'request-12345' },
+        },
+      ],
     });
   });
 

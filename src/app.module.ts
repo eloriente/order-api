@@ -17,6 +17,8 @@ import Joi from 'joi';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { ResilientThrottlerStorage } from './common/throttler/resilient-throttler.storage';
 import Redis from 'ioredis';
+import { LoggerModule } from 'nestjs-pino';
+import { correlationId } from './common/logging/correlation-id';
 
 @Module({
   imports: [
@@ -35,6 +37,12 @@ import Redis from 'ioredis';
         THROTTLE_LIMIT: Joi.number().integer().positive().default(100),
         AUTH_THROTTLE_LIMIT: Joi.number().integer().positive().default(5),
         ORDERS_THROTTLE_LIMIT: Joi.number().integer().positive().default(10),
+        LOG_LEVEL: Joi.string()
+          .valid('fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent')
+          .default('info'),
+        NODE_ENV: Joi.string()
+          .valid('development', 'production', 'test')
+          .default('development'),
       }),
     }),
     MongooseModule.forRootAsync({
@@ -64,6 +72,25 @@ import Redis from 'ioredis';
           storage: new ResilientThrottlerStorage(redis),
         };
       },
+    }),
+    LoggerModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        pinoHttp: {
+          level: config.getOrThrow<string>('LOG_LEVEL'),
+          transport:
+            config.getOrThrow<string>('NODE_ENV') === 'development'
+              ? { target: 'pino-pretty' }
+              : undefined,
+          redact: ['req.headers.authorization', 'req.headers.cookie'],
+          autoLogging: {
+            ignore: (req) => req.url?.startsWith('/health') ?? false,
+          },
+          genReqId: correlationId,
+          quietReqLogger: true,
+          customAttributeKeys: { reqId: 'correlationId' },
+        },
+      }),
     }),
     AuthModule,
     ProductsModule,

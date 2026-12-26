@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EachMessagePayload, Kafka } from 'kafkajs';
 import { Model, Types } from 'mongoose';
+import { PinoLogger } from 'nestjs-pino';
 import { setTimeout } from 'node:timers/promises';
 import { DeadLetterProducer } from './dead-letter.producer';
 import { OrderCreatedConsumer } from './order-created.consumer';
@@ -51,23 +52,65 @@ describe('OrderCreatedConsumer', () => {
   const valid = () => payload(JSON.stringify(event));
   const origin = { topic: 'order.created', partition: 1 };
 
+  const kafkaConsumer = {
+    connect: jest.fn(),
+    subscribe: jest.fn(),
+    run: jest.fn(),
+  };
+  const runInContext = jest.fn();
+  const pino = { runInContext } as unknown as PinoLogger;
+
   let consumer: OrderCreatedConsumer;
 
   beforeEach(() => {
     jest.resetAllMocks();
     jest
       .mocked(Kafka)
-      .mockImplementation(() => ({ consumer: () => ({}) }) as unknown as Kafka);
+      .mockImplementation(
+        () => ({ consumer: () => kafkaConsumer }) as unknown as Kafka,
+      );
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     consumer = new OrderCreatedConsumer(
       config,
       processedModel as unknown as Model<ProcessedEvent>,
       sender,
       deadLetters as unknown as DeadLetterProducer,
+      pino,
     );
   });
 
   afterEach(() => jest.restoreAllMocks());
+
+  const consume = async (input: EachMessagePayload) => {
+    await consumer.onModuleInit();
+    const [[{ eachMessage }]] = kafkaConsumer.run.mock.calls as [
+      [{ eachMessage: (p: EachMessagePayload) => Promise<void> }],
+    ];
+    await eachMessage(input);
+  };
+
+  it('restores the correlation id from the message header', async () => {
+    const input = valid();
+    input.message.headers = {
+      'x-correlation-id': Buffer.from('request-12345'),
+    };
+
+    await consume(input);
+
+    expect(runInContext).toHaveBeenCalledWith(expect.any(Function), {
+      bindings: { correlationId: 'request-12345' },
+    });
+  });
+
+  it('generates a correlation id when the header is missing', async () => {
+    await consume(valid());
+
+    expect(runInContext).toHaveBeenCalledWith(expect.any(Function), {
+      bindings: {
+        correlationId: expect.stringMatching(/^[0-9a-f-]{36}$/) as string,
+      },
+    });
+  });
 
   it('records the event and sends one notification', async () => {
     await consumer.handle(valid());

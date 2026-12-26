@@ -15,6 +15,8 @@ import { validate } from 'class-validator';
 import { InjectModel } from '@nestjs/mongoose';
 import { DeadLetterProducer } from './dead-letter.producer';
 import { setTimeout } from 'node:timers/promises';
+import { PinoLogger } from 'nestjs-pino';
+import { randomUUID } from 'node:crypto';
 
 @Injectable()
 export class OrderCreatedConsumer implements OnModuleInit, OnModuleDestroy {
@@ -27,6 +29,7 @@ export class OrderCreatedConsumer implements OnModuleInit, OnModuleDestroy {
     private readonly processedModel: Model<ProcessedEvent>,
     private readonly sender: NotificationSender,
     private readonly deadLetters: DeadLetterProducer,
+    private readonly pino: PinoLogger,
   ) {
     const kafka = new Kafka({
       clientId: config.getOrThrow<string>('KAFKA_CLIENT_ID'),
@@ -43,7 +46,12 @@ export class OrderCreatedConsumer implements OnModuleInit, OnModuleDestroy {
         fromBeginning: true,
       });
       await this.consumer.run({
-        eachMessage: (payload) => this.handle(payload),
+        eachMessage: (payload) => {
+          const header = payload.message.headers?.['x-correlation-id'];
+          return this.pino.runInContext(() => this.handle(payload), {
+            bindings: { correlationId: header?.toString() ?? randomUUID() },
+          });
+        },
       });
     } catch (error) {
       this.logger.error('Consumer could not start', error);

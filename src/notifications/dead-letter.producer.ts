@@ -28,6 +28,7 @@ export class DeadLetterProducer implements OnModuleDestroy {
           key: message.key,
           value: message.value,
           headers: {
+            ...message.headers,
             error: origin.error,
             originalTopic: origin.topic,
             partition: String(origin.partition),

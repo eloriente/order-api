@@ -15,6 +15,8 @@ Object.assign(process.env, {
   THROTTLE_LIMIT: '1000',
   AUTH_THROTTLE_LIMIT: '1000',
   ORDERS_THROTTLE_LIMIT: '1000',
+  NODE_ENV: 'test',
+  LOG_LEVEL: 'silent',
 });
 
 jest.mock('mongodb/lib/runtime_adapters', () => ({

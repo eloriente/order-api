@@ -1,11 +1,17 @@
 import { INestApplication } from '@nestjs/common';
 import { getConnectionToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
+import {
+  getOptionsToken,
+  ThrottlerStorage,
+  ThrottlerStorageService,
+} from '@nestjs/throttler';
 import { Connection } from 'mongoose';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../../src/app.module';
 import { CacheService } from '../../src/cache/services/cache.service';
+import { ResilientThrottlerStorage } from '../../src/common/throttler/resilient-throttler.storage';
 import { OrderEventsProducer } from '../../src/kafka/order-events.producer';
 import { DeadLetterProducer } from '../../src/notifications/dead-letter.producer';
 import { OrderCreatedConsumer } from '../../src/notifications/order-created.consumer';
@@ -24,7 +30,15 @@ export async function createTestApp() {
     .useValue({})
     .overrideProvider(DeadLetterProducer)
     .useValue({})
+    .overrideProvider(ThrottlerStorage)
+    .useClass(ThrottlerStorageService)
     .compile();
+
+  moduleRef
+    .get<{ storage: ResilientThrottlerStorage }>(getOptionsToken(), {
+      strict: false,
+    })
+    .storage.onModuleDestroy();
 
   const app: INestApplication<App> = moduleRef.createNestApplication();
   await app.init();

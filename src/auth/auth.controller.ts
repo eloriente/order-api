@@ -4,6 +4,7 @@ import { UsersService } from '../users/users.service';
 import { AuthService } from './auth.service';
 import { Public } from './decorators/public.decorator';
 import { LoginDto } from './dto/login.dto';
+import { Throttle } from '@nestjs/throttler';
 
 @Controller('auth')
 export class AuthController {
@@ -12,12 +13,24 @@ export class AuthController {
     private readonly users: UsersService,
   ) {}
 
+  @Throttle({
+    default: {
+      limit: () => Number(process.env.AUTH_THROTTLE_LIMIT ?? 5),
+      ttl: 60000,
+    },
+  })
   @Public()
   @Post('register')
   register(@Body() dto: CreateUserDto) {
     return this.users.create(dto);
   }
 
+  @Throttle({
+    default: {
+      limit: () => Number(process.env.AUTH_THROTTLE_LIMIT ?? 5),
+      ttl: 60000,
+    },
+  })
   @Public()
   @HttpCode(200)
   @Post('login')

@@ -14,6 +14,9 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { HealthModule } from './health/health.module';
 import { CacheModule } from './cache/cache.module';
 import Joi from 'joi';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { ResilientThrottlerStorage } from './common/throttler/resilient-throttler.storage';
+import Redis from 'ioredis';
 
 @Module({
   imports: [
@@ -28,12 +31,34 @@ import Joi from 'joi';
         KAFKA_CLIENT_ID: Joi.string().default('orders-api'),
         REDIS_URL: Joi.string().required().uri(),
         CACHE_TTL_SECONDS: Joi.number().integer().positive().default(60),
+        THROTTLE_TTL_MS: Joi.number().integer().positive().default(60000),
+        THROTTLE_LIMIT: Joi.number().integer().positive().default(100),
+        AUTH_THROTTLE_LIMIT: Joi.number().integer().positive().default(5),
+        ORDERS_THROTTLE_LIMIT: Joi.number().integer().positive().default(10),
       }),
     }),
     MongooseModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
         uri: config.getOrThrow<string>('MONGO_URI'),
+      }),
+    }),
+    ThrottlerModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        throttlers: [
+          {
+            ttl: config.getOrThrow<number>('THROTTLE_TTL_MS'),
+            limit: config.getOrThrow<number>('THROTTLE_LIMIT'),
+          },
+        ],
+        storage: new ResilientThrottlerStorage(
+          new Redis(config.getOrThrow<string>('REDIS_URL'), {
+            commandTimeout: 500,
+            maxRetriesPerRequest: 1,
+            enableOfflineQueue: false,
+          }),
+        ),
       }),
     }),
     AuthModule,

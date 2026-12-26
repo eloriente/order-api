@@ -12,6 +12,9 @@ Object.assign(process.env, {
   KAFKA_CLIENT_ID: 'orders-api-e2e',
   REDIS_URL: 'redis://127.0.0.1:1',
   CACHE_TTL_SECONDS: '60',
+  THROTTLE_LIMIT: '1000',
+  AUTH_THROTTLE_LIMIT: '1000',
+  ORDERS_THROTTLE_LIMIT: '1000',
 });
 
 jest.mock('mongodb/lib/runtime_adapters', () => ({

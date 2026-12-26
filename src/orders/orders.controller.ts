@@ -18,6 +18,7 @@ import { OrdersService } from './orders.service';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { AuthUser, Role } from '../auth/auth-user.interface';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { Throttle } from '@nestjs/throttler';
 
 @Controller('orders')
 export class OrdersController {
@@ -36,6 +37,12 @@ export class OrdersController {
     return this.ordersService.findOne(id, user);
   }
 
+  @Throttle({
+    default: {
+      limit: () => Number(process.env.ORDERS_THROTTLE_LIMIT ?? 10),
+      ttl: 60000,
+    },
+  })
   @Roles(Role.ADMIN, Role.CUSTOMER)
   @Post()
   create(

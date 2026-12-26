@@ -5,7 +5,9 @@ import {
   MongooseHealthIndicator,
 } from '@nestjs/terminus';
 import { Public } from '../../auth/decorators/public.decorator';
+import { SkipThrottle } from '@nestjs/throttler';
 
+@SkipThrottle()
 @Public()
 @Controller('health')
 export class HealthController {

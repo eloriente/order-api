@@ -1,4 +1,4 @@
-import { Module, ValidationPipe } from '@nestjs/common';
+import { Logger, Module, ValidationPipe } from '@nestjs/common';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -45,21 +45,25 @@ import Redis from 'ioredis';
     }),
     ThrottlerModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        throttlers: [
-          {
-            ttl: config.getOrThrow<number>('THROTTLE_TTL_MS'),
-            limit: config.getOrThrow<number>('THROTTLE_LIMIT'),
-          },
-        ],
-        storage: new ResilientThrottlerStorage(
-          new Redis(config.getOrThrow<string>('REDIS_URL'), {
-            commandTimeout: 500,
-            maxRetriesPerRequest: 1,
-            enableOfflineQueue: false,
-          }),
-        ),
-      }),
+      useFactory: (config: ConfigService) => {
+        const logger = new Logger('ThrottlerRedis');
+        const redis = new Redis(config.getOrThrow<string>('REDIS_URL'), {
+          commandTimeout: 500,
+          maxRetriesPerRequest: 1,
+          enableOfflineQueue: false,
+        });
+        redis.on('error', (error) => logger.warn(error.message));
+
+        return {
+          throttlers: [
+            {
+              ttl: config.getOrThrow<number>('THROTTLE_TTL_MS'),
+              limit: config.getOrThrow<number>('THROTTLE_LIMIT'),
+            },
+          ],
+          storage: new ResilientThrottlerStorage(redis),
+        };
+      },
     }),
     AuthModule,
     ProductsModule,

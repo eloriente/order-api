@@ -34,7 +34,7 @@ export class ProductsController {
     return this.productsService.showProductById(id);
   }
 
-  @Roles(Role.ADMIN, Role.CUSTOMER)
+  @Roles(Role.ADMIN)
   @Post()
   create(@Body() createProductDto: CreateProductDto) {
     return this.productsService.create(createProductDto);
